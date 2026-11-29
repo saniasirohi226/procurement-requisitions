@@ -8,10 +8,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 from sqlalchemy.orm import Session
 
+from .config import SECRET_KEY
 from .db import get_db
 from .models import User
-
-load_dotenv()
 
 ALGORITHM = "HS256"
 TOKEN_EXPIRE_HOURS = 8
@@ -20,11 +19,8 @@ _bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def _get_secret_key() -> str:
-    """Return the JWT signing key from the environment."""
-    secret = os.getenv("SECRET_KEY")
-    if not secret:
-        raise RuntimeError("SECRET_KEY environment variable is not set")
-    return secret
+    """Return the JWT signing key from the configuration."""
+    return SECRET_KEY
 
 
 def hash_password(password: str) -> str:

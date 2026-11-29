@@ -13,11 +13,15 @@ Fill this in and commit it. This is the first file we open.
 request can take up to a minute.>
 
 ## Demo credentials
+| Role      |     Email             | Approval Limit | Purpose |
 
-| Role | Email | Password |
-|------|-------|----------|
-| <role 1> | | |
-| <role 2> | | |
+| Requester | `requester1@demo.com` | None           | Primary requester (creates/submits requisitions) |
+| Requester | `requester2@demo.com` | None           | Secondary requester (tests requester isolation) |
+| Approver | `lead@demo.com`        | $5,000.00      | Team Lead (approves low-value orders) |
+| Approver | `head@demo.com`        | $50,000.00     | Department Head (approves mid-tier orders) |
+| Approver | `ceo@demo.com`         | $250,000.00    | Executive (approves large orders) |
+
+
 
 ## Stack
 

@@ -140,3 +140,12 @@ transaction.
   cached total.
 - Text search on title/vendor. Fix: trigram or full-text index.
 - requisition_events growth. Fix: index on requisition_id, paginate.
+
+## Changes after the first draft (applied in migration a886ce47a837)
+- Removed "rejected" from statuses (rejection is an event).
+- requisition_events became generic: entity_type (NOT NULL), JSONB changes,
+  and extra event types (rejection, needed_by_extended).
+- A check requires a non-blank reason for rejection events.
+- Lines cascade-delete with their requisition, but events use RESTRICT, so a
+  requisition with history can never be deleted. Archiving is how things are
+  hidden.

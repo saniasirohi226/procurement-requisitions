@@ -53,3 +53,341 @@ Updated .env.example documentation and verified with passing backend tests.
 
 Correction:
 The original app/main.py had hardcoded localhost:5173 directly in the router definition, which would break cross-origin requests once the frontend was hosted on Vercel or custom domains. Moving this configuration to environment variables allows seamless deployment across staging and production without modifying application code.
+
+## Day 2
+I used Antigravity to write 60-70% of the code and Claude and ChatGPT to plan and
+review. I read and tested what it produced.
+
+### Models and migration
+Prompt: [Read docs/schema.md completely before making any changes.
+
+TASK:
+Implement SQLAlchemy 2.0 models and exactly ONE new Alembic migration for:
+
+1. requisitions
+2. line_items
+3. requisition_events
+
+IMPORTANT:
+The users table already exists. Do not modify its model, schema, constraints, or existing migration.
+
+STEP 1 – REVIEW EXISTING PROJECT
+
+Before coding:
+- Inspect the existing SQLAlchemy models and database configuration.
+- Inspect the Alembic configuration and existing migrations.
+- Check how models are imported and registered in Alembic's target_metadata.
+- Read docs/schema.md and use it as the source of truth for table fields, relationships, nullability, and data types.
+- Follow existing project naming conventions.
+
+STEP 2 – REQUISITIONS MODEL
+
+Implement all fields specified in docs/schema.md.
+
+Requirements:
+- owner_id must reference users.id.
+- Status values must be restricted to: draft, submitted, approved, ordered, received.
+- Default status must be draft.
+- Do not include rejected as a status.
+- Use NUMERIC(14,2) for monetary columns.
+- Add an integer version column with default 1.
+- Add a nullable archived_at column.
+- Add indexes on owner_id and status.
+- Enforce valid status values at database level using an appropriate CHECK constraint.
+
+STEP 3 – LINE ITEMS MODEL
+
+Implement all fields specified in docs/schema.md.
+
+Requirements:
+- requisition_id must reference requisitions.id.
+- ordered_qty must be an integer greater than zero.
+- unit_price must be greater than or equal to zero.
+- received_qty must be between zero and ordered_qty.
+- Use NUMERIC(14,2) for unit_price.
+- Set appropriate defaults and nullability according to docs/schema.md.
+- Add an index on requisition_id.
+
+Implement the quantity and price rules as named database-level CHECK constraints, not just application-level validation.
+
+STEP 4 – REQUISITION EVENTS MODEL
+
+Implement all fields specified in docs/schema.md.
+
+Requirements:
+- Link each event to its requisition using a foreign key.
+- Follow the event structure and field definitions in docs/schema.md.
+- Ensure the model supports events such as created, archived and restored.
+- Preserve the event history according to the delete behavior specified in the schema.
+
+STEP 5 – RELATIONSHIPS AND CONSTRAINTS
+
+- Use SQLAlchemy 2.0 typed mappings (Mapped and mapped_column).
+- Define appropriate ORM relationships where needed.
+- Use explicit foreign-key delete behavior consistent with docs/schema.md.
+- Give important CHECK constraints and indexes clear, descriptive names.
+- Do not introduce unnecessary columns, tables, or relationships.
+- Avoid changes to unrelated existing models.
+
+STEP 6 – ALEMBIC MIGRATION
+
+Generate exactly ONE new Alembic migration.
+
+Requirements:
+- Create only the three new tables.
+- Do not modify the users table.
+- Do not modify existing migration files.
+- Ensure upgrade() creates the tables, constraints, foreign keys and indexes correctly.
+- Ensure downgrade() drops the new tables in the correct dependency order.
+- Check that Alembic detects all three models through target_metadata.
+- Review the generated migration for missing or unexpected changes.
+
+IMPORTANT:
+- Generate the migration file only.
+- Do NOT execute alembic upgrade or downgrade.
+- Do NOT connect to or modify Neon.
+- Do NOT commit anything.
+- Do NOT implement API endpoints or frontend functionality.]. 
+
+Result: tables and constraints. I checked the constraints in
+Neon and asked for the rejection-reason check before applying.
+
+### Endpoints
+Prompt: [Read docs/schema.md and the existing code first. If anything below
+conflicts with docs/schema.md or existing decisions, STOP and tell me
+before coding.
+
+Implement with the existing auth dependencies. Routers are thin (HTTP
+only); rules live in app/services/requisitions.py.
+
+ENDPOINTS
+- POST /requisitions (requester only)
+- GET /requisitions, GET /requisitions/{id}
+- PATCH /requisitions/{id} (owner only, Draft only)
+- POST /requisitions/{id}/archive and /restore (approver only)
+- POST, PATCH, DELETE /requisitions/{id}/lines[/{line_id}] (owner only,
+  Draft only)
+
+VISIBILITY (one shared rule used by list, detail, archive, restore and
+all line endpoints)
+- Requesters see only their own requisitions.
+- Approvers see everything except other people's Drafts.
+- Anything a user may not see returns 404, not 403. Wrong role returns 403.
+- Archived are hidden by default; include_archived=true shows them.
+
+PAGINATION
+- page=1, page_size=20 by default, maximum page_size 100; invalid values
+  are rejected with 422. Response includes total count. Newest first, with
+  id as a tie-breaker.
+
+PATCH
+- Editable fields only: title, vendor_name, department, needed_by.
+  Unknown fields are rejected. Omitted fields are left unchanged. An empty
+  body is 422. If no value actually changes, make no change, write no
+  event, return the current record. Record only fields that changed.
+
+LINES
+- Clients may send description, ordered_qty, unit_price only. received_qty
+  is never accepted (reject it); it defaults to 0.
+
+ARCHIVE / RESTORE
+- Archiving an already archived requisition, or restoring one that is not
+  archived, returns 409 with a clear message.
+
+ERRORS
+- Not owner/visible: 404. Wrong role: 403. Not Draft for edits: 409.
+- Invalid input: 422 (blank title or vendor, quantity <= 0, price < 0 or
+  more than 2 decimals).
+
+TOTALS
+- total = SUM(ordered_qty * unit_price) in SQL. For lists, join a grouped
+  aggregate subquery (requisition_id, SUM) so there are no N+1 queries;
+  use SQL aggregation for the detail total too. Requisitions with no lines
+  have total 0.00. Never accept a total from the client. Use Decimal;
+  return money as strings.
+
+AUDIT EVENTS (table requisition_events)
+- Helper record_event() ADDS an event to the session WITHOUT committing.
+  The service changes data, calls the helper, and commits once, so a
+  change and its event succeed or fail together.
+- Types now: created (requisition and line items; changes = snapshot),
+  updated (changes = {field: {"old":..., "new":...}}), deleted (removed
+  line; changes = snapshot), archived, restored.
+- entity_type is 'requisition' or 'line_item'; line events use the parent
+  requisition_id.
+- In `changes`, money is a decimal string like "45000.00", dates and
+  timestamps are ISO strings, never floats.
+- No code may update or delete events.
+
+Do not commit. Do not run migrations. Explain each file in plain language.]. 
+
+
+My first version missed rules (visibility on the detail
+endpoint, 409 on archive twice, pagination limits, received_qty not writable).
+I caught that in review and rewrote the prompt.
+
+### Tests
+Prompt: [Write pytest tests for the requisition and line item endpoints. Read
+docs/schema.md and the existing code first. If anything below conflicts
+with them, STOP and tell me before writing tests.
+
+TEST DATABASE
+- Tests run against a real PostgreSQL database from the env var
+  TEST_DATABASE_URL. Refuse to start (clear error) if it is missing or
+  equal to DATABASE_URL. Never touch DATABASE_URL. Do not use SQLite.
+- Create the schema once per test session (metadata.create_all or alembic
+  upgrade head), and clear all tables between tests so tests are
+  independent. Override the app's get_db dependency to use the test
+  database.
+- Fixtures create users using the existing hash_password: requester1,
+  requester2, and approvers with limits 5000.00 and 50000.00. Add a helper
+  to log in and return auth headers.
+- Move the existing auth tests onto this same setup so there is one
+  consistent test configuration.
+
+TESTS TO WRITE
+Permissions
+- A requester can create and read their own requisition.
+- requester2 gets 404 on requester1's requisition for detail, patch, line
+  add/edit/delete, and archive.
+- An approver gets 403 creating or editing a requisition or a line.
+- A requester gets 403 on archive and restore.
+Visibility
+- Approvers see submitted requisitions but not other people's Drafts
+  (list and detail, 404). Set status directly in the test database.
+- Archived requisitions are hidden by default and shown with
+  include_archived=true.
+Pagination
+- Defaults page=1 and page_size=20; max page_size 100; invalid values
+  (0, negative, 101, non-numbers) give 422; the total count is correct;
+  ordering is stable (newest first, id as tie-breaker).
+Validation
+- Blank title or vendor, quantity <= 0, negative price, price with more
+  than 2 decimals, unknown fields, and received_qty sent by a client are
+  all rejected.
+PATCH
+- Omitted fields are preserved; an empty body gives 422; a PATCH that
+  changes nothing writes no event; only changed fields appear in `changes`.
+Archive / restore
+- Both work and write events; archiving twice and restoring a
+  non-archived requisition both give 409.
+Line items
+- Add, edit and remove work in Draft; all three give 409 when the status
+  is not draft; received_qty starts at 0.
+Totals
+- 3 x 19.99 + 2 x 5.50 is exactly "70.97"; a requisition with no lines has
+  "0.00"; the list endpoint's total matches the detail total; the number of
+  SQL statements for the list does not grow with the number of
+  requisitions (count statements with a SQLAlchemy event listener, compare
+  1 requisition vs 10).
+Audit events
+- created, updated, deleted, archived and restored events have the
+  expected event_type, entity_type, actor_id and `changes`; money in
+  `changes` is a decimal string and dates are ISO strings, never floats;
+  events read back ordered by created_at, id; line events use the parent
+  requisition_id.
+Transaction atomicity
+- Monkeypatch record_event to raise an exception, perform a create, a
+  PATCH and a line add, and verify the business change was NOT saved
+  (use TestClient(app, raise_server_exceptions=False) or call the service
+  directly, and check the database afterwards).
+
+RULES
+- Do not change application code to make tests pass. If a test exposes a
+  bug, report it and do not hide it.
+- Do not commit. Give me the exact commands to run all tests and a single
+  test file on Windows PowerShell. Explain the fixtures in plain language.]. 
+
+AI got something wrong here: the rollback test shared a
+session with the app and failed. I found the cause in conftest.py and fixed it.
+
+### Frontend
+Prompt: [Goal: add the requisition screens to the existing React + Vite app in
+frontend/. Read these first and match them exactly: app/schemas.py and the
+routers (response shapes, field names, query params), frontend/src/api/client.js,
+the existing AuthContext, ProtectedRoute, NavBar, routing and the existing
+post-login redirect. Do not guess field names or response formats.
+
+HOW TO WORK
+- Work in stages. After each stage, stop, summarize what you built, and wait
+  for me to say "continue". Do not start the next stage on your own.
+- Do not commit. Plain CSS only, no UI library.
+- Explain each file in plain language so I can describe it in an interview.
+- Remind me to log this prompt in docs/ai-prompts.md.
+
+STAGE 0 - FINDINGS (report first; change only what is listed here)
+Report these findings, then make ONLY the minimal fixes listed:
+1. The exact structure of the GET /requisitions list response (names of the
+   items array, total count, page, page_size, etc.) and of the detail
+   response (line_items, total, archived_at, owner_id, status). Use these
+   exact property names later.
+2. What GET /me returns and the exact property names for the user's id and
+   role in the existing AuthContext. Use the existing context; do not add
+   a second copy of authentication state. If the id is missing from the
+   context, tell me and make the minimal fix.
+3. CORS in app/main.py: the frontend will send GET, POST, PATCH and DELETE
+   with Authorization and Content-Type headers. If allow_methods or
+   allow_headers is missing any of these, make the minimal fix, keeping
+   origins read from CORS_ORIGINS (no wildcard).
+4. Error shapes: rule errors (403, 404, 409) return `detail` as a string;
+   validation errors (422) return `detail` as an array of objects with
+   `msg` and `loc`. Update client.js so both become one readable message
+   string (for 422, join "field: message" lines). Network failures show a
+   friendly message. Keep the existing 401 behaviour (log out).
+Make no other changes in Stage 0.
+
+STAGE 1 - LIST PAGE (/requisitions) -- do NOT build the form or detail
+pages in this stage
+- Table: title, vendor, department, status badge, total, needed-by, and
+  owner (show what the API returns, probably owner_id; do not add backend
+  fields).
+- Page controls using the API's real page, page_size and total fields; an
+  "Include archived" checkbox sending include_archived=true.
+- A "New requisition" button visible only to requesters.
+- Rows link to /requisitions/:id (the page itself comes in Stage 3; a
+  placeholder route is fine).
+- Loading, empty and error states (show the server's message).
+- Add a nav link "Requisitions". Change the EXISTING post-login redirect so
+  it lands on /requisitions; do not add a second competing redirect.
+
+STAGE 2 - FORM (/requisitions/new and /requisitions/:id/edit)
+- Create is two steps. On /requisitions/new, fields: title, vendor_name,
+  department, needed_by (date input). "Create draft" posts the requisition,
+  then navigates to /requisitions/:id/edit.
+- On the edit page: a header form with a Save button (PATCH; send only the
+  fields that changed; do nothing if nothing changed) and a lines table with
+  add, edit and remove. Each line action calls the API immediately, then
+  reloads the requisition so the TOTAL shown is always the server's value.
+  Never calculate a total in the browser.
+- Line fields: description, ordered_qty, unit_price (text input, sent as a
+  STRING such as "19.99"). Show received_qty read-only; never send it.
+- Client-side checks before sending (the server stays authoritative and its
+  messages are always shown): title, vendor and department required;
+  ordered_qty a positive whole number; unit_price digits with at most two
+  decimal places.
+- Only the owner of a Draft can use the edit page. If the API returns 404
+  or 409, show the server's message.
+- Do not add unsaved-changes warnings.
+
+STAGE 3 - DETAIL PAGE (/requisitions/:id)
+- Read-only: all fields, status badge, lines table with received qty, the
+  server's total, and an "Archived" banner when archived_at is set.
+- Show Edit only when requisition.owner_id === user.id and
+  requisition.status === "draft" (both ids are numbers).
+- Approvers see Archive or Restore (whichever applies) with a confirmation.
+  After an action, reload the data; on failure show the server's message
+  (for example 409).
+- No timeline yet (that endpoint comes later).
+
+RULES FOR ALL STAGES
+- Role and owner buttons are only a convenience; the server enforces
+  permissions.
+- Money is a string end to end; display exactly what the server returns.
+- Put /requisitions/new before /requisitions/:id. All routes behind
+  ProtectedRoute.
+- Use the existing api client for every request; no direct fetch calls.
+- Keep components small and readable.].
+
+I cross-checked it with ChatGPT, added the owner-id check, the
+redirect fix and client-side validation, and skipped the unsaved-changes
+warning because it wasn't worth the time.

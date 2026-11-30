@@ -8,6 +8,7 @@ import { Home } from './pages/Home';
 import { RequisitionsList } from './pages/RequisitionsList';
 import { RequisitionNew } from './pages/RequisitionNew';
 import { RequisitionEdit } from './pages/RequisitionEdit';
+import { RequisitionDetail } from './pages/RequisitionDetail';
 
 function AppLayout({ children }) {
   return (
@@ -15,17 +16,6 @@ function AppLayout({ children }) {
       <NavBar />
       {children}
     </div>
-  );
-}
-
-function StagePlaceholder({ title }) {
-  return (
-    <main className="req-list-container">
-      <div className="req-state-card">
-        <p className="req-empty-title">{title}</p>
-        <p className="req-empty-subtitle">Coming in the next stage.</p>
-      </div>
-    </main>
   );
 }
 
@@ -80,7 +70,7 @@ export function App() {
             element={
               <ProtectedRoute>
                 <AppLayout>
-                  <StagePlaceholder title="Requisition Detail (Stage 3)" />
+                  <RequisitionDetail />
                 </AppLayout>
               </ProtectedRoute>
             }

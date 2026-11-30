@@ -89,16 +89,22 @@ server computes it as the sum of quantity x unit price.
 | Column | Type | Notes |
 |---|---|---|
 | id | PK | |
-| requisition_id | FK | |
-| actor_id | FK -> users | |
-| event_type | text | created, status_change, rejection, receipt, comment, archived, restored, needed_by_extended |
+| requisition_id | FK -> requisitions | ON DELETE RESTRICT |
+| actor_id | FK -> users | ON DELETE RESTRICT |
+| event_type | text | created, updated, deleted, status_change, rejection, receipt, comment, archived, restored, needed_by_extended |
+| entity_type | text | not null; 'requisition' or 'line_item' |
 | old_status | text | null if not a status change |
 | new_status | text | a rejection is old=submitted, new=draft |
-| reason | text | required for rejection |
+| reason | text | required (non-blank) for rejection |
+| changes | JSONB | nullable; field diffs (`{"field": {"old": ..., "new": ...}}`) or entity snapshots |
 | created_at | timestamp | |
 
-No update or delete endpoints. Optional: a Postgres trigger blocking
-UPDATE and DELETE on this table.
+Audit-history rules:
+- **Created & deleted snapshots:** Requisition creation uses `event_type="created"` and `entity_type="requisition"`; line-item creation uses `event_type="created"` and `entity_type="line_item"`. In both cases, `changes` stores the initial snapshot of the created entity. Line-item deletion (`event_type="deleted"`, `entity_type="line_item"`) stores the deleted item's snapshot in `changes`.
+- **Event ordering:** Retrieve history chronologically using `ORDER BY created_at ASC, id ASC`. Current indexes (`ix_requisition_events_requisition_id`, `ix_requisition_events_created_at`) are sufficient for now; no composite index yet.
+- **JSON serialization in `changes`:** Monetary values must be stored as decimal strings (e.g. `"45000.00"`), never floats. Dates must be ISO-formatted strings (`YYYY-MM-DD`), and timestamps must be ISO-formatted strings.
+- **Transaction atomicity:** Every business mutation and its corresponding `requisition_events` insert must be committed in the same database transaction; if either fails, both roll back.
+- **Append-only protection:** No API or ORM update/delete operations on `requisition_events`. `requisition_id` and `actor_id` both use `ON DELETE RESTRICT` (and `Requisition.events` uses `passive_deletes="all"` with no delete-orphan cascade). No PostgreSQL trigger is added at this stage.
 
 ## alert_dismissals
 | Column | Type | Notes |

@@ -22,3 +22,13 @@ e.g. "approver approves a requisition": ...
 
 ## Deliberately not building
 Stretch ideas (email notifications, budgets, multi-level chains).
+
+## Deployment architecture(S2)
+
+Browser → React + Vite frontend (Vercel) → FastAPI backend (Render) → PostgreSQL (Neon)
+
+- The frontend gets the API address from `VITE_API_URL`, which is baked in at build time.
+- The backend reads `DATABASE_URL`, `SECRET_KEY` and `CORS_ORIGINS` from environment variables.
+- Database schema changes go through Alembic migrations.
+- The backend allows requests only from the origins listed in `CORS_ORIGINS`.
+- Login flow: `POST /auth/login` returns a token, then the frontend calls `GET /me` to load the user profile.

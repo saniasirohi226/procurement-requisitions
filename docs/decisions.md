@@ -26,7 +26,7 @@ Rejection returns the requisition to Draft and records an event with the reason.
 Any approver can try to approve; the server refuses if the total exceeds their limit, and a higher-limit approver approves instead.
 
 ## 7. Approvers archive/restore
-Archiving is a visibility flag, not an edit. Each action is logged.
+Archiving is a visibility flag, not an edit. Each action is logged. Archivingnjust means it won't be visible but it will still be active and calculated in the total values and limits.
 
 ## Decision 2
 approval_limit IS NULL OR approval_limit >= 0 beacuse zero/positive limits are enforced in the DB

@@ -21,7 +21,16 @@ request can take up to a minute.>
 | Approver | `head@demo.com`        | $50,000.00     | Department Head (approves mid-tier orders) |
 | Approver | `ceo@demo.com`         | $250,000.00    | Executive (approves large orders) |
 
+Password- Password123!
 
+## Live links
+
+- Frontend: https://procurement-requisitions-three.vercel.app
+- API: https://procurement-requisitions-uawk.onrender.com 
+- Health check: `/health`
+## Notes
+
+- Both services run on free tiers. After inactivity the API sleeps, so the first request can take 30-60 seconds.
 
 ## Stack
 

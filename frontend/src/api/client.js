@@ -1,0 +1,109 @@
+const TOKEN_STORAGE_KEY = 'auth_token';
+
+export const getToken = () => localStorage.getItem(TOKEN_STORAGE_KEY);
+export const setToken = (token) => localStorage.setItem(TOKEN_STORAGE_KEY, token);
+export const removeToken = () => localStorage.removeItem(TOKEN_STORAGE_KEY);
+
+const getBaseUrl = () => {
+  const url = import.meta.env.VITE_API_URL;
+  if (!url) {
+    throw new Error('VITE_API_URL environment variable is not defined.');
+  }
+  // Trim trailing slash for consistent path concatenation
+  return url.replace(/\/+$/, '');
+};
+
+/**
+ * Centralized fetch client for backend API communication.
+ *
+ * @param {string} endpoint - API path (e.g. '/auth/login', '/me')
+ * @param {object} [options={}] - fetch options (method, body, headers, skipAuthRedirect, etc.)
+ */
+export async function apiRequest(endpoint, options = {}) {
+  const baseUrl = getBaseUrl();
+  const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const url = `${baseUrl}${normalizedEndpoint}`;
+
+  const headers = { ...options.headers };
+
+  // Attach token if present
+  const token = getToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  // If request has a body and is an object, serialize to JSON
+  let body = options.body;
+  if (body && typeof body === 'object' && !(body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(body);
+  }
+
+  let response;
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers,
+      body,
+    });
+  } catch (networkError) {
+    throw new Error(`Network error: ${networkError.message || 'Unable to connect to server'}`);
+  }
+
+  // Safely parse JSON or text response
+  let data = null;
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+  } else {
+    try {
+      const text = await response.text();
+      data = text ? { detail: text } : null;
+    } catch {
+      data = null;
+    }
+  }
+
+  // Handle 401 Unauthorized
+  if (response.status === 401) {
+    // If this request is NOT marked as skipAuthRedirect (e.g. login attempts shouldn't redirect),
+    // clear token and redirect to /login
+    if (!options.skipAuthRedirect) {
+      removeToken();
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+        window.location.href = '/login';
+      }
+    }
+  }
+
+  // Handle HTTP error responses
+  if (!response.ok) {
+    let errorMessage = `Request failed with status ${response.status}`;
+    if (data && typeof data === 'object') {
+      if (typeof data.detail === 'string') {
+        errorMessage = data.detail;
+      } else if (Array.isArray(data.detail)) {
+        // Pydantic validation errors format
+        errorMessage = data.detail.map((err) => err.msg || JSON.stringify(err)).join(', ');
+      }
+    }
+    const error = new Error(errorMessage);
+    error.status = response.status;
+    error.data = data;
+    throw error;
+  }
+
+  return data;
+}
+
+export const api = {
+  get: (endpoint, options = {}) => apiRequest(endpoint, { ...options, method: 'GET' }),
+  post: (endpoint, body, options = {}) => apiRequest(endpoint, { ...options, method: 'POST', body }),
+  put: (endpoint, body, options = {}) => apiRequest(endpoint, { ...options, method: 'PUT', body }),
+  patch: (endpoint, body, options = {}) => apiRequest(endpoint, { ...options, method: 'PATCH', body }),
+  delete: (endpoint, options = {}) => apiRequest(endpoint, { ...options, method: 'DELETE' }),
+};

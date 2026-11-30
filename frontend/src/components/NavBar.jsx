@@ -1,4 +1,5 @@
 import React from 'react';
+import { NavLink } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import './NavBar.css';
 
@@ -8,14 +9,21 @@ export function NavBar() {
   return (
     <header className="navbar">
       <div className="navbar-container">
-        <div className="navbar-brand">
+        <NavLink to="/" className="navbar-brand">
           <span className="navbar-logo-icon">📦</span>
           <span className="navbar-title">Procurement Portal</span>
-        </div>
+        </NavLink>
 
-        {/* Future navigation links reserved for upcoming procurement modules */}
         <nav className="navbar-links" aria-label="Main Navigation">
-          {/* Future items: Dashboard, Requisitions, Approvals, Alerts */}
+          <NavLink
+            to="/requisitions"
+            className={({ isActive }) =>
+              isActive ? 'nav-link active' : 'nav-link'
+            }
+          >
+            Requisitions
+          </NavLink>
+          {/* Future items: Dashboard, Approvals, Alerts */}
         </nav>
 
         <div className="navbar-user-section">

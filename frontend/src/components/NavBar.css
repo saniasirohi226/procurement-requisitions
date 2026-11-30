@@ -23,6 +23,7 @@
   gap: 0.75rem;
   font-weight: 600;
   color: var(--color-text-primary);
+  text-decoration: none;
 }
 
 .navbar-logo-icon {
@@ -38,6 +39,27 @@
   display: flex;
   align-items: center;
   gap: 1.5rem;
+}
+
+.nav-link {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  text-decoration: none;
+  padding: 0.375rem 0.625rem;
+  border-radius: var(--radius-md);
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.nav-link:hover {
+  color: var(--color-text-primary);
+  background-color: #f1f5f9;
+}
+
+.nav-link.active {
+  color: var(--color-primary);
+  background-color: #eff6ff;
+  font-weight: 600;
 }
 
 .navbar-user-section {

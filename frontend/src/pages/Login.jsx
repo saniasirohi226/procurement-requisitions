@@ -13,8 +13,8 @@ export function Login() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Redirect to previously attempted page, or home by default
-  const destination = location.state?.from?.pathname || '/';
+  // Redirect to previously attempted page, or requisitions list by default
+  const destination = location.state?.from?.pathname || '/requisitions';
 
   const handleSubmit = async (e) => {
     e.preventDefault();

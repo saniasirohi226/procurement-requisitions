@@ -46,8 +46,8 @@ export async function apiRequest(endpoint, options = {}) {
       headers,
       body,
     });
-  } catch (networkError) {
-    throw new Error(`Network error: ${networkError.message || 'Unable to connect to server'}`);
+  } catch {
+    throw new Error('Unable to reach the server. Please check your connection and try again.');
   }
 
   // Safely parse JSON or text response
@@ -87,8 +87,20 @@ export async function apiRequest(endpoint, options = {}) {
       if (typeof data.detail === 'string') {
         errorMessage = data.detail;
       } else if (Array.isArray(data.detail)) {
-        // Pydantic validation errors format
-        errorMessage = data.detail.map((err) => err.msg || JSON.stringify(err)).join(', ');
+        // Pydantic 422 validation errors: format each as "field: message" lines
+        errorMessage = data.detail
+          .map((err) => {
+            const msg = err?.msg || JSON.stringify(err);
+            if (Array.isArray(err?.loc) && err.loc.length > 0) {
+              const parts = ['body', 'query', 'path'].includes(err.loc[0])
+                ? err.loc.slice(1)
+                : err.loc;
+              const field = parts.join('.');
+              return field ? `${field}: ${msg}` : msg;
+            }
+            return msg;
+          })
+          .join('\n');
       }
     }
     const error = new Error(errorMessage);

@@ -174,6 +174,7 @@ class RequisitionSummaryResponse(BaseModel):
     received_at: datetime | None
     version: int
     total: MoneyStr
+    is_overdue: bool
     created_at: datetime
     updated_at: datetime
 

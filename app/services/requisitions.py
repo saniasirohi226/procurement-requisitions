@@ -17,6 +17,7 @@ from ..schemas.requisitions import (
     RequisitionSummaryResponse,
     RequisitionUpdate,
 )
+from .overdue import is_requisition_overdue, overdue_sql_expr
 
 
 def _serialize_audit_value(value: Any) -> Any:
@@ -164,6 +165,7 @@ def _build_detail_response(
         received_at=req.received_at,
         version=req.version,
         total=total,
+        is_overdue=is_requisition_overdue(req, lines),
         created_at=req.created_at,
         updated_at=req.updated_at,
         line_items=[LineItemResponse.model_validate(line) for line in lines],
@@ -230,6 +232,7 @@ def list_requisitions(
         select(
             Requisition,
             func.coalesce(totals_subq.c.total, Decimal("0.00")).label("total"),
+            overdue_sql_expr().label("is_overdue"),
         )
         .outerjoin(totals_subq, Requisition.id == totals_subq.c.requisition_id)
         .where(*filters)
@@ -251,10 +254,11 @@ def list_requisitions(
             received_at=req.received_at,
             version=req.version,
             total=Decimal(total).quantize(Decimal("0.01")),
+            is_overdue=bool(is_overdue),
             created_at=req.created_at,
             updated_at=req.updated_at,
         )
-        for req, total in rows
+        for req, total, is_overdue in rows
     ]
 
     return RequisitionListResponse(

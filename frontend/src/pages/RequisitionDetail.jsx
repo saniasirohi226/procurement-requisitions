@@ -60,6 +60,9 @@ export function RequisitionDetail() {
     setNewNeededBy('');
     setExtendError('');
     setExtendSuccess('');
+    setSelectedApproverId('');
+    setAssignError('');
+    setAssignSuccess('');
     loadRequisition();
   }, [loadRequisition]);
 
@@ -177,7 +180,7 @@ export function RequisitionDetail() {
 
   const handleAssignApprover = async (e) => {
     e.preventDefault();
-    if (!requisition || !selectedApproverId) return;
+    if (!requisition || !selectedApproverId || assignBusy) return;
 
     setAssignError('');
     setAssignSuccess('');
@@ -200,7 +203,7 @@ export function RequisitionDetail() {
   };
 
   const handleRemoveApprover = async (approver) => {
-    if (!requisition) return;
+    if (!requisition || assignBusy) return;
 
     setAssignError('');
     setAssignSuccess('');
@@ -329,6 +332,7 @@ export function RequisitionDetail() {
   const showMarkOrdered = isApprover && requisition.status === 'approved' && !isArchived;
   const showOrderedControls = isApprover && requisition.status === 'ordered' && !isArchived;
   const showArchiveToggle = isApprover && (requisition.status !== 'draft' || isOwner);
+  const canManageAssignments = isApprover && !isArchived && (requisition.status !== 'draft' || isOwner);
 
   const assignedApprovers = requisition.assigned_approvers || [];
   const assignedIds = new Set(assignedApprovers.map((a) => a.id));
@@ -346,6 +350,11 @@ export function RequisitionDetail() {
             <span className={`status-badge status-${requisition.status}`}>
               {requisition.status}
             </span>
+            {requisition.is_overdue === true && (
+              <span className="overdue-badge" role="status">
+                Overdue
+              </span>
+            )}
           </div>
           <p className="page-subtitle">Requisition #{requisition.id}</p>
         </div>
@@ -642,7 +651,7 @@ export function RequisitionDetail() {
             {assignedApprovers.map((approver) => (
               <li key={approver.id} className="approver-chip">
                 <span className="approver-email">{approver.email}</span>
-                {isApprover && !isArchived && (
+                {canManageAssignments && (
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -657,7 +666,7 @@ export function RequisitionDetail() {
           </ul>
         )}
 
-        {isApprover && !isArchived && (
+        {canManageAssignments && (
           <form className="assign-form" onSubmit={handleAssignApprover}>
             <label htmlFor="approver-select" className="assign-label">
               Assign approver

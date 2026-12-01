@@ -25,6 +25,16 @@ export function RequisitionDetail() {
   const [assignError, setAssignError] = useState('');
   const [assignSuccess, setAssignSuccess] = useState('');
 
+  const [receiveQtyByLine, setReceiveQtyByLine] = useState({});
+  const [receivingLineId, setReceivingLineId] = useState(null);
+  const [receiveError, setReceiveError] = useState('');
+  const [receiveSuccess, setReceiveSuccess] = useState('');
+
+  const [newNeededBy, setNewNeededBy] = useState('');
+  const [extendBusy, setExtendBusy] = useState(false);
+  const [extendError, setExtendError] = useState('');
+  const [extendSuccess, setExtendSuccess] = useState('');
+
   const loadRequisition = useCallback(async () => {
     setLoadError('');
     try {
@@ -44,6 +54,12 @@ export function RequisitionDetail() {
     setShowRejectForm(false);
     setRejectReason('');
     setRejectValidationError('');
+    setReceiveQtyByLine({});
+    setReceiveError('');
+    setReceiveSuccess('');
+    setNewNeededBy('');
+    setExtendError('');
+    setExtendSuccess('');
     loadRequisition();
   }, [loadRequisition]);
 
@@ -202,6 +218,79 @@ export function RequisitionDetail() {
     }
   };
 
+  const handleReceiveLine = async (line) => {
+    if (!requisition || receivingLineId !== null || actionBusy) return;
+
+    const raw = (receiveQtyByLine[line.id] ?? '').trim();
+    const remaining = line.ordered_qty - line.received_qty;
+    if (!/^\d+$/.test(raw)) {
+      setReceiveError('Receive quantity must be a positive whole number.');
+      return;
+    }
+    const qty = Number(raw);
+    if (qty < 1) {
+      setReceiveError('Receive quantity must be at least 1.');
+      return;
+    }
+    if (qty > remaining) {
+      setReceiveError(`Cannot receive ${qty}; only ${remaining} remaining on this line.`);
+      return;
+    }
+
+    setReceiveError('');
+    setReceiveSuccess('');
+    try {
+      setReceivingLineId(line.id);
+      const updated = await api.post(
+        `/requisitions/${requisition.id}/lines/${line.id}/receipts`,
+        { quantity: qty }
+      );
+      setRequisition(updated);
+      setReceiveQtyByLine((prev) => ({ ...prev, [line.id]: '' }));
+      setReceiveSuccess(
+        updated.status === 'received'
+          ? `Received ${qty} of "${line.description}". All lines complete — requisition is now Received.`
+          : `Received ${qty} of "${line.description}".`
+      );
+    } catch (err) {
+      setReceiveError(err.message || 'Failed to record receipt.');
+    } finally {
+      setReceivingLineId(null);
+    }
+  };
+
+  const handleExtendNeededBy = async (e) => {
+    e.preventDefault();
+    if (!requisition || extendBusy || actionBusy) return;
+
+    if (!newNeededBy) {
+      setExtendError('Please select a new needed-by date.');
+      return;
+    }
+    if (newNeededBy <= requisition.needed_by) {
+      setExtendError(
+        `New needed-by date must be later than ${requisition.needed_by}.`
+      );
+      return;
+    }
+
+    setExtendError('');
+    setExtendSuccess('');
+    try {
+      setExtendBusy(true);
+      const updated = await api.patch(`/requisitions/${requisition.id}/needed-by`, {
+        needed_by: newNeededBy,
+      });
+      setRequisition(updated);
+      setNewNeededBy('');
+      setExtendSuccess(`Needed-by date extended to ${updated.needed_by}.`);
+    } catch (err) {
+      setExtendError(err.message || 'Failed to extend needed-by date.');
+    } finally {
+      setExtendBusy(false);
+    }
+  };
+
   if (loading) {
     return (
       <main className="req-detail-container">
@@ -238,6 +327,7 @@ export function RequisitionDetail() {
   const showSubmit = isRequester && isOwner && requisition.status === 'draft' && !isArchived;
   const showApproveReject = isApprover && requisition.status === 'submitted' && !isArchived;
   const showMarkOrdered = isApprover && requisition.status === 'approved' && !isArchived;
+  const showOrderedControls = isApprover && requisition.status === 'ordered' && !isArchived;
   const showArchiveToggle = isApprover && (requisition.status !== 'draft' || isOwner);
 
   const assignedApprovers = requisition.assigned_approvers || [];
@@ -475,6 +565,48 @@ export function RequisitionDetail() {
             </div>
           )}
         </div>
+
+        {showOrderedControls && (
+          <form className="extend-form" onSubmit={handleExtendNeededBy}>
+            <div className="extend-header">
+              <label htmlFor="extend-needed-by-input" className="assign-label">
+                Extend needed-by date (current: {requisition.needed_by})
+              </label>
+            </div>
+            {extendError && (
+              <div className="alert alert-error" role="alert">
+                <span className="alert-icon">⚠️</span>
+                <span className="alert-message">{extendError}</span>
+              </div>
+            )}
+            {extendSuccess && (
+              <div className="alert alert-success" role="status">
+                <span className="alert-icon">✓</span>
+                <span className="alert-message">{extendSuccess}</span>
+              </div>
+            )}
+            <div className="assign-controls">
+              <input
+                id="extend-needed-by-input"
+                type="date"
+                className="date-input"
+                value={newNeededBy}
+                disabled={extendBusy || actionBusy}
+                onChange={(e) => {
+                  setNewNeededBy(e.target.value);
+                  if (extendError) setExtendError('');
+                }}
+              />
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={extendBusy || actionBusy || !newNeededBy}
+              >
+                {extendBusy ? 'Extending...' : 'Extend date'}
+              </button>
+            </div>
+          </form>
+        )}
       </section>
 
       <section className="detail-card">
@@ -569,6 +701,20 @@ export function RequisitionDetail() {
           </span>
         </div>
 
+        {receiveError && (
+          <div className="alert alert-error" role="alert">
+            <span className="alert-icon">⚠️</span>
+            <span className="alert-message">{receiveError}</span>
+          </div>
+        )}
+
+        {receiveSuccess && (
+          <div className="alert alert-success" role="status">
+            <span className="alert-icon">✓</span>
+            <span className="alert-message">{receiveSuccess}</span>
+          </div>
+        )}
+
         {requisition.line_items.length === 0 ? (
           <p className="lines-empty">No line items on this requisition.</p>
         ) : (
@@ -580,17 +726,61 @@ export function RequisitionDetail() {
                   <th className="num-col">Ordered qty</th>
                   <th className="num-col">Unit price</th>
                   <th className="num-col">Received qty</th>
+                  <th className="num-col">Remaining</th>
+                  {showOrderedControls && <th className="actions-col">Receive</th>}
                 </tr>
               </thead>
               <tbody>
-                {requisition.line_items.map((line) => (
-                  <tr key={line.id}>
-                    <td>{line.description}</td>
-                    <td className="num-col">{line.ordered_qty}</td>
-                    <td className="num-col money-cell">${line.unit_price}</td>
-                    <td className="num-col">{line.received_qty}</td>
-                  </tr>
-                ))}
+                {requisition.line_items.map((line) => {
+                  const remaining = line.ordered_qty - line.received_qty;
+                  const isReceivingThis = receivingLineId === line.id;
+                  return (
+                    <tr key={line.id}>
+                      <td>{line.description}</td>
+                      <td className="num-col">{line.ordered_qty}</td>
+                      <td className="num-col money-cell">${line.unit_price}</td>
+                      <td className="num-col">{line.received_qty}</td>
+                      <td className="num-col">{remaining}</td>
+                      {showOrderedControls && (
+                        <td className="actions-col">
+                          {remaining === 0 ? (
+                            <span className="fully-received-note">Fully received</span>
+                          ) : (
+                            <div className="receive-controls">
+                              <input
+                                type="number"
+                                min="1"
+                                max={remaining}
+                                step="1"
+                                aria-label={`Receive quantity for ${line.description}`}
+                                className="inline-input inline-input-sm"
+                                placeholder="Qty"
+                                value={receiveQtyByLine[line.id] ?? ''}
+                                disabled={receivingLineId !== null || actionBusy}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setReceiveQtyByLine((prev) => ({
+                                    ...prev,
+                                    [line.id]: val,
+                                  }));
+                                  if (receiveError) setReceiveError('');
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                disabled={receivingLineId !== null || actionBusy}
+                                onClick={() => handleReceiveLine(line)}
+                              >
+                                {isReceivingThis ? 'Saving...' : 'Receive'}
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

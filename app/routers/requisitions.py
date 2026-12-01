@@ -7,6 +7,7 @@ from ..schemas.requisitions import (
     LineItemCreate,
     LineItemResponse,
     LineItemUpdate,
+    NeededByExtendRequest,
     ReceiptCreate,
     RejectRequest,
     RequisitionCreate,
@@ -178,3 +179,16 @@ def record_receipt(
     return lifecycle_service.record_receipt(
         db, requisition_id, line_id, body, current_user
     )
+
+
+@router.patch(
+    "/{requisition_id}/needed-by",
+    response_model=RequisitionDetailResponse,
+)
+def extend_needed_by(
+    requisition_id: int,
+    body: NeededByExtendRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_approver),
+) -> RequisitionDetailResponse:
+    return lifecycle_service.extend_needed_by(db, requisition_id, body, current_user)

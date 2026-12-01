@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..models import LineItem, Receipt, Requisition, RequisitionApprover, User
 from ..schemas.requisitions import (
+    NeededByExtendRequest,
     ReceiptCreate,
     RejectRequest,
     RequisitionDetailResponse,
@@ -314,6 +315,52 @@ def record_receipt(
     if incomplete_line_id is None:
         _apply_transition(db, req, user, "complete_receiving")
 
+    db.commit()
+    db.refresh(req)
+    return _build_detail_response(db, req)
+
+
+def extend_needed_by(
+    db: Session,
+    requisition_id: int,
+    data: NeededByExtendRequest,
+    user: User,
+) -> RequisitionDetailResponse:
+    """Extend an ordered requisition's needed_by date to a strictly later date."""
+    req = _lock_visible_unarchived_requisition(db, requisition_id, user)
+
+    if req.status != "ordered":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The needed-by date can only be extended while the requisition is Ordered.",
+        )
+
+    if data.needed_by <= req.needed_by:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                f"New needed_by date must be later than the current needed_by date "
+                f"({req.needed_by.isoformat()})."
+            ),
+        )
+
+    old_needed_by = req.needed_by
+    req.needed_by = data.needed_by
+    req.updated_at = datetime.now(timezone.utc)
+
+    record_event(
+        db,
+        requisition_id=req.id,
+        actor_id=user.id,
+        event_type="needed_by_extended",
+        entity_type="requisition",
+        changes={
+            "needed_by": {
+                "old": old_needed_by.isoformat(),
+                "new": data.needed_by.isoformat(),
+            }
+        },
+    )
     db.commit()
     db.refresh(req)
     return _build_detail_response(db, req)

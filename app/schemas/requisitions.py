@@ -205,3 +205,9 @@ class ReceiptCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     quantity: int = Field(ge=1)
+
+
+class NeededByExtendRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    needed_by: date

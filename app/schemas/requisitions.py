@@ -198,3 +198,9 @@ class RejectRequest(BaseModel):
     @classmethod
     def check_reason(cls, v: str) -> str:
         return _validate_non_blank(v, "reason")
+
+
+class ReceiptCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quantity: int = Field(ge=1)

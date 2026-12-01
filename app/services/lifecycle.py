@@ -5,8 +5,12 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import LineItem, Requisition, RequisitionApprover, User
-from ..schemas.requisitions import RejectRequest, RequisitionDetailResponse
+from ..models import LineItem, Receipt, Requisition, RequisitionApprover, User
+from ..schemas.requisitions import (
+    ReceiptCreate,
+    RejectRequest,
+    RequisitionDetailResponse,
+)
 from .requisitions import (
     _build_detail_response,
     _compute_requisition_total,
@@ -21,6 +25,7 @@ TRANSITIONS: dict[tuple[str, str], tuple[str, str]] = {
     ("submitted", "approve"): ("approved", "status_change"),
     ("submitted", "reject"): ("draft", "rejection"),
     ("approved", "order"): ("ordered", "status_change"),
+    ("ordered", "complete_receiving"): ("received", "status_change"),
 }
 
 _ACTION_LABELS: dict[str, tuple[str, str]] = {
@@ -45,10 +50,10 @@ def _invalid_transition_message(current_status: str, action: str) -> str:
     )
 
 
-def _prepare_transition(
-    db: Session, requisition_id: int, user: User, action: str
+def _lock_visible_unarchived_requisition(
+    db: Session, requisition_id: int, user: User
 ) -> Requisition:
-    """Run visibility check, acquire a row lock, re-read, and verify archived/transition state."""
+    """Verify visibility (404), lock row FOR UPDATE with re-read, and reject archived (409)."""
     get_visible_requisition(db, requisition_id, user)
 
     req = db.scalar(
@@ -68,6 +73,15 @@ def _prepare_transition(
             status_code=status.HTTP_409_CONFLICT,
             detail="This requisition is archived. Restore it before doing anything else.",
         )
+
+    return req
+
+
+def _prepare_transition(
+    db: Session, requisition_id: int, user: User, action: str
+) -> Requisition:
+    """Run common checks (visibility, lock, archived) and validate the requested transition."""
+    req = _lock_visible_unarchived_requisition(db, requisition_id, user)
 
     if (req.status, action) not in TRANSITIONS:
         raise HTTPException(
@@ -89,10 +103,13 @@ def _apply_transition(
     """Apply a validated status transition, bump version/timestamp, and stage the audit event."""
     new_status, event_type = TRANSITIONS[(req.status, action)]
     old_status = req.status
+    now = datetime.now(timezone.utc)
 
     req.status = new_status
     req.version += 1
-    req.updated_at = datetime.now(timezone.utc)
+    req.updated_at = now
+    if new_status == "received" and req.received_at is None:
+        req.received_at = now
 
     record_event(
         db,
@@ -213,6 +230,90 @@ def order_requisition(
     req = _prepare_transition(db, requisition_id, user, "order")
 
     _apply_transition(db, req, user, "order")
+    db.commit()
+    db.refresh(req)
+    return _build_detail_response(db, req)
+
+
+def record_receipt(
+    db: Session,
+    requisition_id: int,
+    line_id: int,
+    data: ReceiptCreate,
+    user: User,
+) -> RequisitionDetailResponse:
+    """Record goods received on an ordered requisition line and auto-complete when all lines are full."""
+    req = _lock_visible_unarchived_requisition(db, requisition_id, user)
+
+    if req.status != "ordered":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Goods can only be received against an Ordered requisition; this one is {req.status.capitalize()}.",
+        )
+
+    line = db.scalar(
+        select(LineItem)
+        .where(
+            LineItem.id == line_id,
+            LineItem.requisition_id == req.id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    if line is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Line item not found",
+        )
+
+    remaining = line.ordered_qty - line.received_qty
+    if data.quantity > remaining:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot receive {data.quantity}; only {remaining} remaining on this line.",
+        )
+
+    old_received_qty = line.received_qty
+    new_received_qty = old_received_qty + data.quantity
+
+    receipt = Receipt(
+        line_item_id=line.id,
+        quantity=data.quantity,
+        recorded_by=user.id,
+    )
+    db.add(receipt)
+    line.received_qty = new_received_qty
+    req.updated_at = datetime.now(timezone.utc)
+
+    record_event(
+        db,
+        requisition_id=req.id,
+        actor_id=user.id,
+        event_type="receipt",
+        entity_type="line_item",
+        changes={
+            "line_item_id": line.id,
+            "quantity": data.quantity,
+            "received_qty": {
+                "old": old_received_qty,
+                "new": new_received_qty,
+            },
+        },
+    )
+
+    # Flush updates before the SQL completeness query since autoflush=False.
+    db.flush()
+
+    incomplete_line_id = db.scalar(
+        select(LineItem.id)
+        .where(
+            LineItem.requisition_id == req.id,
+            LineItem.received_qty != LineItem.ordered_qty,
+        )
+        .limit(1)
+    )
+    if incomplete_line_id is None:
+        _apply_transition(db, req, user, "complete_receiving")
+
     db.commit()
     db.refresh(req)
     return _build_detail_response(db, req)

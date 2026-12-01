@@ -7,6 +7,7 @@ from ..schemas.requisitions import (
     LineItemCreate,
     LineItemResponse,
     LineItemUpdate,
+    ReceiptCreate,
     RejectRequest,
     RequisitionCreate,
     RequisitionDetailResponse,
@@ -161,3 +162,19 @@ def delete_line_item(
 ) -> Response:
     req_service.delete_line_item(db, requisition_id, line_id, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{requisition_id}/lines/{line_id}/receipts",
+    response_model=RequisitionDetailResponse,
+)
+def record_receipt(
+    requisition_id: int,
+    line_id: int,
+    body: ReceiptCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_approver),
+) -> RequisitionDetailResponse:
+    return lifecycle_service.record_receipt(
+        db, requisition_id, line_id, body, current_user
+    )

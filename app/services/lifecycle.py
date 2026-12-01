@@ -1,13 +1,15 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import LineItem, Requisition, User
-from ..schemas.requisitions import RequisitionDetailResponse
+from ..models import LineItem, Requisition, RequisitionApprover, User
+from ..schemas.requisitions import RejectRequest, RequisitionDetailResponse
 from .requisitions import (
     _build_detail_response,
+    _compute_requisition_total,
     get_visible_requisition,
     record_event,
 )
@@ -104,6 +106,22 @@ def _apply_transition(
     )
 
 
+def _check_approver_eligibility(
+    db: Session, requisition_id: int, actor: User
+) -> None:
+    """If specific approvers are assigned, ensure the actor is one of them."""
+    assigned_ids = db.scalars(
+        select(RequisitionApprover.approver_id).where(
+            RequisitionApprover.requisition_id == requisition_id
+        )
+    ).all()
+    if assigned_ids and actor.id not in assigned_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This requisition is assigned to other approvers; you are not eligible to decide on it.",
+        )
+
+
 def submit_requisition(
     db: Session, requisition_id: int, user: User
 ) -> RequisitionDetailResponse:
@@ -120,6 +138,69 @@ def submit_requisition(
         )
 
     _apply_transition(db, req, user, "submit")
+    db.commit()
+    db.refresh(req)
+    return _build_detail_response(db, req)
+
+
+def approve_requisition(
+    db: Session, requisition_id: int, user: User
+) -> RequisitionDetailResponse:
+    """Approve a submitted requisition if the approver is eligible and within limit."""
+    req = _prepare_transition(db, requisition_id, user, "approve")
+    _check_approver_eligibility(db, req.id, user)
+
+    if user.approval_limit is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account does not have an approval limit set.",
+        )
+
+    total = _compute_requisition_total(db, req.id)
+    limit = Decimal(user.approval_limit).quantize(Decimal("0.01"))
+    if total > limit:
+        higher_approvers = db.scalars(
+            select(User)
+            .where(
+                User.role == "approver",
+                User.approval_limit.is_not(None),
+                User.approval_limit >= total,
+            )
+            .order_by(User.approval_limit.asc(), User.email.asc())
+        ).all()
+        if higher_approvers:
+            candidates = ", ".join(
+                f"{approver.email} ({Decimal(approver.approval_limit).quantize(Decimal('0.01'))})"
+                for approver in higher_approvers
+            )
+            detail = (
+                f"Total {total} exceeds your approval limit of {limit}. "
+                f"An approver with a higher limit is needed: {candidates}."
+            )
+        else:
+            detail = (
+                f"Total {total} exceeds your approval limit of {limit}. "
+                "No approver currently has a high enough limit."
+            )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=detail,
+        )
+
+    _apply_transition(db, req, user, "approve")
+    db.commit()
+    db.refresh(req)
+    return _build_detail_response(db, req)
+
+
+def reject_requisition(
+    db: Session, requisition_id: int, data: RejectRequest, user: User
+) -> RequisitionDetailResponse:
+    """Reject a submitted requisition back to draft with a non-blank reason."""
+    req = _prepare_transition(db, requisition_id, user, "reject")
+    _check_approver_eligibility(db, req.id, user)
+
+    _apply_transition(db, req, user, "reject", reason=data.reason)
     db.commit()
     db.refresh(req)
     return _build_detail_response(db, req)

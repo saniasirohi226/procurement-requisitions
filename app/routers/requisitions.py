@@ -7,6 +7,7 @@ from ..schemas.requisitions import (
     LineItemCreate,
     LineItemResponse,
     LineItemUpdate,
+    RejectRequest,
     RequisitionCreate,
     RequisitionDetailResponse,
     RequisitionListResponse,
@@ -93,6 +94,25 @@ def submit_requisition(
     current_user: User = Depends(require_requester),
 ) -> RequisitionDetailResponse:
     return lifecycle_service.submit_requisition(db, requisition_id, current_user)
+
+
+@router.post("/{requisition_id}/approve", response_model=RequisitionDetailResponse)
+def approve_requisition(
+    requisition_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_approver),
+) -> RequisitionDetailResponse:
+    return lifecycle_service.approve_requisition(db, requisition_id, current_user)
+
+
+@router.post("/{requisition_id}/reject", response_model=RequisitionDetailResponse)
+def reject_requisition(
+    requisition_id: int,
+    body: RejectRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_approver),
+) -> RequisitionDetailResponse:
+    return lifecycle_service.reject_requisition(db, requisition_id, body, current_user)
 
 
 @router.post(

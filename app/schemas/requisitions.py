@@ -187,3 +187,14 @@ class RequisitionListResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class RejectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str
+
+    @field_validator("reason")
+    @classmethod
+    def check_reason(cls, v: str) -> str:
+        return _validate_non_blank(v, "reason")

@@ -115,6 +115,15 @@ def reject_requisition(
     return lifecycle_service.reject_requisition(db, requisition_id, body, current_user)
 
 
+@router.post("/{requisition_id}/order", response_model=RequisitionDetailResponse)
+def order_requisition(
+    requisition_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_approver),
+) -> RequisitionDetailResponse:
+    return lifecycle_service.order_requisition(db, requisition_id, current_user)
+
+
 @router.post(
     "/{requisition_id}/lines",
     response_model=LineItemResponse,

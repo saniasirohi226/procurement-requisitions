@@ -204,3 +204,15 @@ def reject_requisition(
     db.commit()
     db.refresh(req)
     return _build_detail_response(db, req)
+
+
+def order_requisition(
+    db: Session, requisition_id: int, user: User
+) -> RequisitionDetailResponse:
+    """Mark an approved requisition as ordered (any approver, no limit/eligibility restriction)."""
+    req = _prepare_transition(db, requisition_id, user, "order")
+
+    _apply_transition(db, req, user, "order")
+    db.commit()
+    db.refresh(req)
+    return _build_detail_response(db, req)

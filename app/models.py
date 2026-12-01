@@ -111,6 +111,10 @@ class Requisition(Base):
         back_populates="requisition",
         passive_deletes="all",
     )
+    assigned_approvers: Mapped[list["User"]] = relationship(
+        secondary="requisition_approvers",
+        passive_deletes=True,
+    )
 
 
 class LineItem(Base):
@@ -140,6 +144,10 @@ class LineItem(Base):
 
     # Relationships
     requisition: Mapped["Requisition"] = relationship(back_populates="line_items")
+    receipts: Mapped[list["Receipt"]] = relationship(
+        back_populates="line_item",
+        passive_deletes="all",
+    )
 
 
 class RequisitionEvent(Base):
@@ -191,3 +199,56 @@ class RequisitionEvent(Base):
     # Relationships
     requisition: Mapped["Requisition"] = relationship(back_populates="events")
     actor: Mapped["User"] = relationship(back_populates="events")
+
+
+class RequisitionApprover(Base):
+    """Many-to-many link assigning approvers to a requisition.
+
+    Note: A cross-table CHECK cannot verify users.role = 'approver',
+    so the approver role requirement is enforced in application code.
+    """
+
+    __tablename__ = "requisition_approvers"
+    __table_args__ = (
+        Index("ix_requisition_approvers_approver_id", "approver_id"),
+    )
+
+    requisition_id: Mapped[int] = mapped_column(
+        ForeignKey("requisitions.id", ondelete="CASCADE"),
+        primary_key=True,
+        nullable=False,
+    )
+    approver_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        primary_key=True,
+        nullable=False,
+    )
+
+
+class Receipt(Base):
+    """Append-only receipt history recording goods received against a line item."""
+
+    __tablename__ = "receipts"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_receipts_quantity_positive"),
+        Index("ix_receipts_line_item_id", "line_item_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    line_item_id: Mapped[int] = mapped_column(
+        ForeignKey("line_items.id", ondelete="RESTRICT"), nullable=False
+    )
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    recorded_by: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=func.now(),
+        server_default=func.now(),
+    )
+
+    # Relationships
+    line_item: Mapped["LineItem"] = relationship(back_populates="receipts")
+    recorder: Mapped["User"] = relationship()

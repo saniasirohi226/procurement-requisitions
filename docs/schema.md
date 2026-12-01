@@ -63,18 +63,24 @@ server computes it as the sum of quantity x unit price.
 ## requisition_approvers (many-to-many)
 | Column | Type | Notes |
 |---|---|---|
-| requisition_id | FK | |
-| approver_id | FK -> users | |
-| | | primary key on both columns |
+| requisition_id | int, FK -> requisitions | NOT NULL, ON DELETE CASCADE |
+| approver_id | int, FK -> users | NOT NULL, ON DELETE RESTRICT |
+| | | composite PK (`requisition_id`, `approver_id`); index `ix_requisition_approvers_approver_id` on `approver_id` |
+
+- **Cascade vs. restrict:** `requisition_id` uses `ON DELETE CASCADE` because approver assignments belong to that requisition and should disappear if the requisition itself is deleted; `approver_id` uses `ON DELETE RESTRICT` so an assigned user cannot be deleted while referenced.
+- **Role enforcement:** PostgreSQL CHECK constraints cannot reference `users.role`, so the rule that an assigned user must have `role = 'approver'` is enforced in application code.
 
 ## receipts
 | Column | Type | Notes |
 |---|---|---|
-| id | PK | |
-| line_item_id | FK | |
-| quantity | int | CHECK > 0 |
-| recorded_by | FK -> users | |
-| created_at | timestamp | |
+| id | PK | integer primary key |
+| line_item_id | int, FK -> line_items | NOT NULL, ON DELETE RESTRICT |
+| quantity | int | NOT NULL, CHECK `quantity > 0` (`ck_receipts_quantity_positive`) |
+| recorded_by | int, FK -> users | NOT NULL, ON DELETE RESTRICT |
+| created_at | timestamptz | NOT NULL, server default `now()` |
+| | | index `ix_receipts_line_item_id` on `line_item_id` |
+
+- **Append-only / restrict reasoning:** `receipts` is permanent receiving history and must never be deleted (no update/delete ORM or API operations). Both `line_item_id` and `recorded_by` use `ON DELETE RESTRICT` (and `LineItem.receipts` uses `passive_deletes="all"` with no delete cascade) so a line item or user with recorded receipts can never be deleted.
 
 ## comments
 | Column | Type | Notes |
@@ -125,10 +131,10 @@ the snapshot. If the date changes and passes again, it shows again.
 - Many-to-many: requisitions <-> approvers (requisition_approvers)
 
 ## In the database vs in code
-- Database: unique email, foreign keys, quantity > 0, price >= 0,
-  received_qty <= ordered_qty, allowed status values.
-- Code: roles and ownership, status transitions, approval-limit check,
-  rejection requires a reason, lines editable only in Draft.
+- Database: unique email, foreign keys, quantity > 0 (`ordered_qty` and receipt `quantity`), price >= 0,
+  received_qty <= ordered_qty, allowed status values, rejection requires a non-blank reason (`ck_requisition_events_rejection_reason`).
+- Code: roles and ownership (including verifying an assigned user has `role = 'approver'`), status transitions, approval-limit check,
+  rejection reason validation (validated in code too for a friendly 422), lines editable only in Draft.
 
 ## Denormalised on purpose
 line_items.received_qty duplicates the sum of that line's receipts so

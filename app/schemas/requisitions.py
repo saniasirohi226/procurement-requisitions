@@ -214,6 +214,13 @@ class ReceiptCreate(BaseModel):
 
     quantity: int = Field(ge=1)
 
+    @field_validator("quantity", mode="before")
+    @classmethod
+    def reject_boolean(cls, v):
+        if isinstance(v, bool):
+            raise ValueError("quantity must be an integer")
+        return v
+
 
 class NeededByExtendRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")

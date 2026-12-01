@@ -388,6 +388,52 @@ RULES FOR ALL STAGES
 - Use the existing api client for every request; no direct fetch calls.
 - Keep components small and readable.].
 
-I cross-checked it with ChatGPT, added the owner-id check, the
+CHanges I did: I cross-checked it with ChatGPT, added the owner-id check, the
 redirect fix and client-side validation, and skipped the unsaved-changes
 warning because it wasn't worth the time.
+
+Goal: migration
+Prompt: Read docs/schema.md, app/models.py and the latest migration (a886ce47a837)
+first. If anything below conflicts with them, STOP and tell me before coding.
+
+Task: add two new tables, as SQLAlchemy 2.0 models in app/models.py and in
+ONE new Alembic migration (down_revision must be a886ce47a837). Do not edit
+any migration that has already been applied. Do not apply the migration,
+do not connect to Neon, do not commit.
+
+1. requisition_approvers (which approvers are assigned to a requisition)
+   - requisition_id: FK to requisitions.id, ON DELETE CASCADE, NOT NULL
+   - approver_id: FK to users.id, ON DELETE RESTRICT, NOT NULL
+   - composite PRIMARY KEY (requisition_id, approver_id)
+   - an index on approver_id (for "assigned to me" queries)
+   - no other columns
+
+2. receipts (goods received against a line item; these are history and
+   must never be deleted)
+   - id: integer primary key
+   - line_item_id: FK to line_items.id, ON DELETE RESTRICT, NOT NULL
+   - quantity: integer NOT NULL, CHECK quantity > 0
+     (name the constraint ck_receipts_quantity_positive)
+   - recorded_by: FK to users.id, ON DELETE RESTRICT, NOT NULL
+   - created_at: timestamptz NOT NULL, server default now()
+   - an index on line_item_id
+
+Rules:
+- Add relationships only where they are useful (requisition ->
+  assigned approvers, line item -> receipts) and use passive_deletes where
+  the database does the deleting. Do not add any ORM operation that updates
+  or deletes receipts.
+- Do not change any existing table or constraint. The migration must
+  contain ONLY these two tables and their indexes; if autogenerate
+  produces any other change (for example constraint renames on existing
+  tables), remove it and tell me.
+- The model definitions and the migration must match exactly.
+- The rule "an assigned user must have role approver" cannot be a CHECK
+  across tables; note that it will be enforced in code.
+- Update docs/schema.md with both tables, their constraints, and the
+  cascade/restrict reasoning.
+- When finished, show me the final constraint and index definitions for
+  both tables and the PowerShell commands to apply and check the migration.
+
+Changes I did: User model should expose the assigned-approver relationship only if useful and Preserve the existing line-item relationship configuration unless a change is strictly necessary. Ensure receipt history is never deleted through ORM cascades, and verify that the database RESTRICT constraint blocks deletion of a line item with receipts
+Wrote the tests from the plan.

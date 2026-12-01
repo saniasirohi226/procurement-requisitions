@@ -13,6 +13,7 @@ from ..schemas.requisitions import (
     RequisitionUpdate,
 )
 from ..security import get_current_user, require_approver, require_requester
+from ..services import lifecycle as lifecycle_service
 from ..services import requisitions as req_service
 
 router = APIRouter(prefix="/requisitions", tags=["requisitions"])
@@ -83,6 +84,15 @@ def restore_requisition(
     current_user: User = Depends(require_approver),
 ) -> RequisitionDetailResponse:
     return req_service.restore_requisition(db, requisition_id, current_user)
+
+
+@router.post("/{requisition_id}/submit", response_model=RequisitionDetailResponse)
+def submit_requisition(
+    requisition_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_requester),
+) -> RequisitionDetailResponse:
+    return lifecycle_service.submit_requisition(db, requisition_id, current_user)
 
 
 @router.post(

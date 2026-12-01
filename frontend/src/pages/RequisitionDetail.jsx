@@ -12,7 +12,12 @@ export function RequisitionDetail() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
-  const [actionBusy, setActionBusy] = useState(false);
+  const [actionSuccess, setActionSuccess] = useState('');
+  const [activeAction, setActiveAction] = useState('');
+
+  const [showRejectForm, setShowRejectForm] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectValidationError, setRejectValidationError] = useState('');
 
   const [approvers, setApprovers] = useState([]);
   const [selectedApproverId, setSelectedApproverId] = useState('');
@@ -34,6 +39,11 @@ export function RequisitionDetail() {
 
   useEffect(() => {
     setLoading(true);
+    setActionError('');
+    setActionSuccess('');
+    setShowRejectForm(false);
+    setRejectReason('');
+    setRejectValidationError('');
     loadRequisition();
   }, [loadRequisition]);
 
@@ -60,8 +70,10 @@ export function RequisitionDetail() {
     };
   }, [user?.role]);
 
+  const actionBusy = Boolean(activeAction);
+
   const handleArchiveToggle = async () => {
-    if (!requisition) return;
+    if (!requisition || actionBusy) return;
     const isArchived = Boolean(requisition.archived_at);
     const actionLabel = isArchived ? 'restore' : 'archive';
 
@@ -71,14 +83,79 @@ export function RequisitionDetail() {
     if (!confirmed) return;
 
     setActionError('');
+    setActionSuccess('');
     try {
-      setActionBusy(true);
-      await api.post(`/requisitions/${requisition.id}/${actionLabel}`);
-      await loadRequisition();
+      setActiveAction('archive');
+      const updated = await api.post(`/requisitions/${requisition.id}/${actionLabel}`);
+      setRequisition(updated);
+      setShowRejectForm(false);
+      setActionSuccess(
+        isArchived ? 'Requisition restored.' : 'Requisition archived.'
+      );
     } catch (err) {
       setActionError(err.message || `Failed to ${actionLabel} requisition.`);
     } finally {
-      setActionBusy(false);
+      setActiveAction('');
+    }
+  };
+
+  const handleLifecycleAction = async (action, endpoint, successMsg) => {
+    if (!requisition || actionBusy) return;
+
+    setActionError('');
+    setActionSuccess('');
+    try {
+      setActiveAction(action);
+      const updated = await api.post(`/requisitions/${requisition.id}/${endpoint}`);
+      setRequisition(updated);
+      setShowRejectForm(false);
+      setActionSuccess(successMsg);
+    } catch (err) {
+      setActionError(err.message || `Failed to ${action} requisition.`);
+    } finally {
+      setActiveAction('');
+    }
+  };
+
+  const handleOpenReject = () => {
+    setActionError('');
+    setActionSuccess('');
+    setRejectValidationError('');
+    setShowRejectForm(true);
+  };
+
+  const handleCancelReject = () => {
+    setShowRejectForm(false);
+    setRejectReason('');
+    setRejectValidationError('');
+  };
+
+  const handleConfirmReject = async (e) => {
+    e.preventDefault();
+    if (!requisition || actionBusy) return;
+
+    const trimmed = rejectReason.trim();
+    if (!trimmed) {
+      setRejectValidationError('Rejection reason is required.');
+      return;
+    }
+
+    setRejectValidationError('');
+    setActionError('');
+    setActionSuccess('');
+    try {
+      setActiveAction('reject');
+      const updated = await api.post(`/requisitions/${requisition.id}/reject`, {
+        reason: trimmed,
+      });
+      setRequisition(updated);
+      setShowRejectForm(false);
+      setRejectReason('');
+      setActionSuccess('Requisition rejected and returned to Draft.');
+    } catch (err) {
+      setActionError(err.message || 'Failed to reject requisition.');
+    } finally {
+      setActiveAction('');
     }
   };
 
@@ -152,12 +229,17 @@ export function RequisitionDetail() {
 
   if (!requisition) return null;
 
-  const showEdit =
-    user &&
-    requisition.owner_id === user.id &&
-    requisition.status === 'draft';
+  const isOwner = Boolean(user && requisition.owner_id === user.id);
+  const isRequester = user?.role === 'requester';
   const isApprover = user?.role === 'approver';
   const isArchived = Boolean(requisition.archived_at);
+
+  const showEdit = isOwner && requisition.status === 'draft';
+  const showSubmit = isRequester && isOwner && requisition.status === 'draft' && !isArchived;
+  const showApproveReject = isApprover && requisition.status === 'submitted' && !isArchived;
+  const showMarkOrdered = isApprover && requisition.status === 'approved' && !isArchived;
+  const showArchiveToggle = isApprover && (requisition.status !== 'draft' || isOwner);
+
   const assignedApprovers = requisition.assigned_approvers || [];
   const assignedIds = new Set(assignedApprovers.map((a) => a.id));
   const availableApprovers = approvers.filter((a) => !assignedIds.has(a.id));
@@ -182,19 +264,77 @@ export function RequisitionDetail() {
           {showEdit && (
             <Link
               to={`/requisitions/${requisition.id}/edit`}
-              className="btn btn-primary"
+              className="btn btn-secondary"
             >
               Edit
             </Link>
           )}
-          {isApprover && (
+          {showSubmit && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={actionBusy}
+              onClick={() =>
+                handleLifecycleAction(
+                  'submit',
+                  'submit',
+                  'Requisition submitted for approval.'
+                )
+              }
+            >
+              {activeAction === 'submit' ? 'Submitting...' : 'Submit'}
+            </button>
+          )}
+          {showApproveReject && (
+            <>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={actionBusy}
+                onClick={() =>
+                  handleLifecycleAction(
+                    'approve',
+                    'approve',
+                    'Requisition approved.'
+                  )
+                }
+              >
+                {activeAction === 'approve' ? 'Approving...' : 'Approve'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={actionBusy}
+                onClick={handleOpenReject}
+              >
+                Reject
+              </button>
+            </>
+          )}
+          {showMarkOrdered && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={actionBusy}
+              onClick={() =>
+                handleLifecycleAction(
+                  'order',
+                  'order',
+                  'Requisition marked as Ordered.'
+                )
+              }
+            >
+              {activeAction === 'order' ? 'Marking ordered...' : 'Mark ordered'}
+            </button>
+          )}
+          {showArchiveToggle && (
             <button
               type="button"
               className="btn btn-secondary"
               disabled={actionBusy}
               onClick={handleArchiveToggle}
             >
-              {actionBusy
+              {activeAction === 'archive'
                 ? isArchived
                   ? 'Restoring...'
                   : 'Archiving...'
@@ -214,11 +354,67 @@ export function RequisitionDetail() {
         </div>
       )}
 
+      {actionSuccess && (
+        <div className="alert alert-success" role="status">
+          <span className="alert-icon">✓</span>
+          <span className="alert-message">{actionSuccess}</span>
+        </div>
+      )}
+
       {actionError && (
         <div className="alert alert-error" role="alert">
           <span className="alert-icon">⚠️</span>
           <span className="alert-message">{actionError}</span>
         </div>
+      )}
+
+      {showApproveReject && showRejectForm && (
+        <section className="detail-card reject-card" aria-label="Reject requisition">
+          <h2>Reject Requisition</h2>
+          <p className="reject-hint">
+            Provide a reason for rejecting this requisition. It will return to
+            Draft status so the requester can update and resubmit it.
+          </p>
+          <form onSubmit={handleConfirmReject} className="reject-form">
+            <label htmlFor="reject-reason-input" className="assign-label">
+              Rejection reason
+            </label>
+            <textarea
+              id="reject-reason-input"
+              className="reject-textarea"
+              rows={3}
+              value={rejectReason}
+              disabled={actionBusy}
+              placeholder="Explain why this requisition is being rejected..."
+              onChange={(e) => {
+                setRejectReason(e.target.value);
+                if (rejectValidationError) setRejectValidationError('');
+              }}
+            />
+            {rejectValidationError && (
+              <p className="field-error" role="alert">
+                {rejectValidationError}
+              </p>
+            )}
+            <div className="reject-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={actionBusy}
+                onClick={handleCancelReject}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-danger"
+                disabled={actionBusy || !rejectReason.trim()}
+              >
+                {activeAction === 'reject' ? 'Rejecting...' : 'Confirm reject'}
+              </button>
+            </div>
+          </form>
+        </section>
       )}
 
       <section className="detail-card">

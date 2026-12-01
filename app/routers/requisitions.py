@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
@@ -16,6 +18,7 @@ from ..schemas.requisitions import (
     RequisitionUpdate,
 )
 from ..security import get_current_user, require_approver, require_requester
+from ..services import assignments as assignment_service
 from ..services import lifecycle as lifecycle_service
 from ..services import requisitions as req_service
 
@@ -40,6 +43,10 @@ def list_requisitions(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     include_archived: bool = Query(False),
+    status_filter: Literal[
+        "draft", "submitted", "approved", "ordered", "received"
+    ] | None = Query(None, alias="status"),
+    assigned_to_me: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> RequisitionListResponse:
@@ -49,6 +56,8 @@ def list_requisitions(
         page=page,
         page_size=page_size,
         include_archived=include_archived,
+        status_filter=status_filter,
+        assigned_to_me=assigned_to_me,
     )
 
 
@@ -192,3 +201,33 @@ def extend_needed_by(
     current_user: User = Depends(require_approver),
 ) -> RequisitionDetailResponse:
     return lifecycle_service.extend_needed_by(db, requisition_id, body, current_user)
+
+
+@router.put(
+    "/{requisition_id}/approvers/{approver_id}",
+    response_model=RequisitionDetailResponse,
+)
+def assign_approver(
+    requisition_id: int,
+    approver_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_approver),
+) -> RequisitionDetailResponse:
+    return assignment_service.assign_approver(
+        db, requisition_id, approver_id, current_user
+    )
+
+
+@router.delete(
+    "/{requisition_id}/approvers/{approver_id}",
+    response_model=RequisitionDetailResponse,
+)
+def remove_approver(
+    requisition_id: int,
+    approver_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_approver),
+) -> RequisitionDetailResponse:
+    return assignment_service.remove_approver(
+        db, requisition_id, approver_id, current_user
+    )

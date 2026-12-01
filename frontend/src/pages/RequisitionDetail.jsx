@@ -14,6 +14,12 @@ export function RequisitionDetail() {
   const [actionError, setActionError] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
 
+  const [approvers, setApprovers] = useState([]);
+  const [selectedApproverId, setSelectedApproverId] = useState('');
+  const [assignBusy, setAssignBusy] = useState(false);
+  const [assignError, setAssignError] = useState('');
+  const [assignSuccess, setAssignSuccess] = useState('');
+
   const loadRequisition = useCallback(async () => {
     setLoadError('');
     try {
@@ -30,6 +36,29 @@ export function RequisitionDetail() {
     setLoading(true);
     loadRequisition();
   }, [loadRequisition]);
+
+  useEffect(() => {
+    if (user?.role !== 'approver') return;
+    let cancelled = false;
+
+    async function loadApprovers() {
+      try {
+        const list = await api.get('/users?role=approver');
+        if (!cancelled) {
+          setApprovers(Array.isArray(list) ? list : []);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setAssignError(err.message || 'Failed to load approvers list.');
+        }
+      }
+    }
+
+    loadApprovers();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.role]);
 
   const handleArchiveToggle = async () => {
     if (!requisition) return;
@@ -50,6 +79,49 @@ export function RequisitionDetail() {
       setActionError(err.message || `Failed to ${actionLabel} requisition.`);
     } finally {
       setActionBusy(false);
+    }
+  };
+
+  const handleAssignApprover = async (e) => {
+    e.preventDefault();
+    if (!requisition || !selectedApproverId) return;
+
+    setAssignError('');
+    setAssignSuccess('');
+    try {
+      setAssignBusy(true);
+      const updated = await api.put(
+        `/requisitions/${requisition.id}/approvers/${selectedApproverId}`
+      );
+      setRequisition(updated);
+      const added = approvers.find((a) => String(a.id) === String(selectedApproverId));
+      setSelectedApproverId('');
+      setAssignSuccess(
+        added ? `Assigned ${added.email} to this requisition.` : 'Approver assigned.'
+      );
+    } catch (err) {
+      setAssignError(err.message || 'Failed to assign approver.');
+    } finally {
+      setAssignBusy(false);
+    }
+  };
+
+  const handleRemoveApprover = async (approver) => {
+    if (!requisition) return;
+
+    setAssignError('');
+    setAssignSuccess('');
+    try {
+      setAssignBusy(true);
+      const updated = await api.delete(
+        `/requisitions/${requisition.id}/approvers/${approver.id}`
+      );
+      setRequisition(updated);
+      setAssignSuccess(`Removed ${approver.email} from this requisition.`);
+    } catch (err) {
+      setAssignError(err.message || 'Failed to remove approver.');
+    } finally {
+      setAssignBusy(false);
     }
   };
 
@@ -86,6 +158,9 @@ export function RequisitionDetail() {
     requisition.status === 'draft';
   const isApprover = user?.role === 'approver';
   const isArchived = Boolean(requisition.archived_at);
+  const assignedApprovers = requisition.assigned_approvers || [];
+  const assignedIds = new Set(assignedApprovers.map((a) => a.id));
+  const availableApprovers = approvers.filter((a) => !assignedIds.has(a.id));
 
   return (
     <main className="req-detail-container">
@@ -204,6 +279,90 @@ export function RequisitionDetail() {
             </div>
           )}
         </div>
+      </section>
+
+      <section className="detail-card">
+        <div className="lines-header">
+          <h2>Assigned Approvers</h2>
+          <span className="lines-total-note">
+            {assignedApprovers.length === 0
+              ? 'Open to any approver'
+              : `${assignedApprovers.length} assigned`}
+          </span>
+        </div>
+
+        {assignError && (
+          <div className="alert alert-error" role="alert">
+            <span className="alert-icon">⚠️</span>
+            <span className="alert-message">{assignError}</span>
+          </div>
+        )}
+
+        {assignSuccess && (
+          <div className="alert alert-success" role="status">
+            <span className="alert-icon">✓</span>
+            <span className="alert-message">{assignSuccess}</span>
+          </div>
+        )}
+
+        {assignedApprovers.length === 0 ? (
+          <p className="lines-empty">
+            No specific approvers assigned. Any approver may review this requisition.
+          </p>
+        ) : (
+          <ul className="approvers-list">
+            {assignedApprovers.map((approver) => (
+              <li key={approver.id} className="approver-chip">
+                <span className="approver-email">{approver.email}</span>
+                {isApprover && !isArchived && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={assignBusy}
+                    onClick={() => handleRemoveApprover(approver)}
+                  >
+                    Remove
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {isApprover && !isArchived && (
+          <form className="assign-form" onSubmit={handleAssignApprover}>
+            <label htmlFor="approver-select" className="assign-label">
+              Assign approver
+            </label>
+            <div className="assign-controls">
+              <select
+                id="approver-select"
+                className="assign-select"
+                value={selectedApproverId}
+                disabled={assignBusy || availableApprovers.length === 0}
+                onChange={(e) => setSelectedApproverId(e.target.value)}
+              >
+                <option value="">
+                  {availableApprovers.length === 0
+                    ? 'All approvers are already assigned'
+                    : 'Select an approver...'}
+                </option>
+                {availableApprovers.map((approver) => (
+                  <option key={approver.id} value={approver.id}>
+                    {approver.email} (limit ${approver.approval_limit})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={assignBusy || !selectedApproverId}
+              >
+                {assignBusy ? 'Saving...' : 'Assign'}
+              </button>
+            </div>
+          </form>
+        )}
       </section>
 
       <section className="detail-card">

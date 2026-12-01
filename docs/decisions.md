@@ -96,6 +96,12 @@ rows that production would have discarded, and it failed. I changed the test so
 each request gets its own session, like production, and checked that it fails
 when I break the commit order on purpose.
 
+## Approver assignment rules (eligibility, idempotency, any non-archived status)
+- **Eligibility:** When `requisition_approvers` has no rows for a requisition, any approver may approve or reject it; once one or more approvers are assigned, only those assigned approvers may approve or reject (`403` otherwise). Assignments do not restrict ordering or receiving, do not change status, and do not bypass approval-limit checks.
+- **Idempotency & locking:** `PUT` and `DELETE /requisitions/{id}/approvers/{approver_id}` acquire a `FOR UPDATE` row lock on the parent requisition first so concurrent duplicates serialize cleanly. Assigning an already-assigned approver or removing a nonexistent assignment returns `200` with no duplicate row and no audit event; actual changes write one `updated` event atomically.
+- **Allowed on any visible non-archived status:** Approvers can assign or remove approvers regardless of requisition status (including `ordered`), as long as the requisition is visible and not archived (`409` if archived). Restricting assignments to `submitted` only was rejected because teams may pre-assign approvers on their own drafts or update ownership/routing on `ordered` requisitions (such as for follow-up/alerts).
+- **Approver queue & user directory:** `GET /users` and `GET /requisitions?assigned_to_me=true` are approver-only (`403` for requesters). `assigned_to_me=true` always filters to `submitted` requisitions assigned to the authenticated user (`422` if paired with another `status`).
+
 ## Decision 3
 
 - **Chose:**

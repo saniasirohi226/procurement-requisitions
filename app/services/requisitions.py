@@ -3,11 +3,12 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
-from ..models import LineItem, Requisition, RequisitionEvent, User
+from ..models import LineItem, Requisition, RequisitionApprover, RequisitionEvent, User
 from ..schemas.requisitions import (
+    AssignedApproverResponse,
     LineItemCreate,
     LineItemResponse,
     LineItemUpdate,
@@ -153,6 +154,12 @@ def _build_detail_response(
         .where(LineItem.requisition_id == req.id)
         .order_by(LineItem.id.asc())
     ).all()
+    approver_rows = db.execute(
+        select(User.id, User.email)
+        .join(RequisitionApprover, RequisitionApprover.approver_id == User.id)
+        .where(RequisitionApprover.requisition_id == req.id)
+        .order_by(User.id.asc())
+    ).all()
     return RequisitionDetailResponse(
         id=req.id,
         owner_id=req.owner_id,
@@ -169,6 +176,10 @@ def _build_detail_response(
         created_at=req.created_at,
         updated_at=req.updated_at,
         line_items=[LineItemResponse.model_validate(line) for line in lines],
+        assigned_approvers=[
+            AssignedApproverResponse(id=row.id, email=row.email)
+            for row in approver_rows
+        ],
     )
 
 
@@ -208,11 +219,36 @@ def list_requisitions(
     page: int = 1,
     page_size: int = 20,
     include_archived: bool = False,
+    status_filter: str | None = None,
+    assigned_to_me: bool = False,
 ) -> RequisitionListResponse:
     """List visible requisitions with grouped SQL totals, newest first."""
     filters = [_visibility_clause(user)]
     if not include_archived:
         filters.append(Requisition.archived_at.is_(None))
+
+    if assigned_to_me:
+        if user.role != "approver":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only approvers can filter by assigned_to_me.",
+            )
+        if status_filter is not None and status_filter != "submitted":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="assigned_to_me only applies to submitted requisitions and cannot be combined with a different status.",
+            )
+        filters.append(Requisition.status == "submitted")
+        filters.append(
+            exists(
+                select(1).where(
+                    RequisitionApprover.requisition_id == Requisition.id,
+                    RequisitionApprover.approver_id == user.id,
+                )
+            )
+        )
+    elif status_filter is not None:
+        filters.append(Requisition.status == status_filter)
 
     total_count = db.scalar(select(func.count(Requisition.id)).where(*filters)) or 0
 

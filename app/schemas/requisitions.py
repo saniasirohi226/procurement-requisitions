@@ -179,8 +179,16 @@ class RequisitionSummaryResponse(BaseModel):
     updated_at: datetime
 
 
+class AssignedApproverResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str
+
+
 class RequisitionDetailResponse(RequisitionSummaryResponse):
     line_items: list[LineItemResponse]
+    assigned_approvers: list[AssignedApproverResponse] = []
 
 
 class RequisitionListResponse(BaseModel):

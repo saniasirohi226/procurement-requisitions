@@ -69,6 +69,7 @@ server computes it as the sum of quantity x unit price.
 
 - **Cascade vs. restrict:** `requisition_id` uses `ON DELETE CASCADE` because approver assignments belong to that requisition and should disappear if the requisition itself is deleted; `approver_id` uses `ON DELETE RESTRICT` so an assigned user cannot be deleted while referenced.
 - **Role enforcement:** PostgreSQL CHECK constraints cannot reference `users.role`, so the rule that an assigned user must have `role = 'approver'` is enforced in application code.
+- **Relationships & queries:** `Requisition.assigned_approvers` maps the many-to-many link through `requisition_approvers` with `passive_deletes=True` (no reverse collection on `User`). Detail views load `assigned_approvers` (`id`, `email`) in one `JOIN` query; `assigned_to_me=true` list queries filter with an `EXISTS` subquery against `ix_requisition_approvers_approver_id` so multi-approver requisitions never appear twice. Assignment changes record an `updated` event on `requisition` atomically; idempotent no-ops write no row and no event.
 
 ## receipts
 | Column | Type | Notes |
@@ -128,7 +129,7 @@ the snapshot. If the date changes and passes again, it shows again.
 ## Relationships
 - One-to-many: user -> requisitions, requisition -> line_items,
   line_item -> receipts, requisition -> comments, requisition -> events
-- Many-to-many: requisitions <-> approvers (requisition_approvers)
+- Many-to-many: requisitions <-> approvers (`requisition_approvers`; mapped on `Requisition.assigned_approvers` without adding a collection on `User`)
 
 ## In the database vs in code
 - Database: unique email, foreign keys, quantity > 0 (`ordered_qty` and receipt `quantity`), price >= 0,

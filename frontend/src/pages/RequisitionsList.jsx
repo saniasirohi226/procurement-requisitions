@@ -8,8 +8,10 @@ const DEFAULT_PAGE_SIZE = 20;
 
 export function RequisitionsList() {
   const { user } = useAuth();
+  const isApprover = user?.role === 'approver';
   const [page, setPage] = useState(1);
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [queueMode, setQueueMode] = useState('all'); // 'all' | 'submitted' | 'assigned'
   const [data, setData] = useState({
     items: [],
     total: 0,
@@ -33,6 +35,12 @@ export function RequisitionsList() {
         if (includeArchived) {
           params.set('include_archived', 'true');
         }
+        if (isApprover && queueMode === 'submitted') {
+          params.set('status', 'submitted');
+        } else if (isApprover && queueMode === 'assigned') {
+          params.set('status', 'submitted');
+          params.set('assigned_to_me', 'true');
+        }
         const result = await api.get(`/requisitions?${params.toString()}`);
         if (!cancelled) {
           setData(result);
@@ -52,12 +60,17 @@ export function RequisitionsList() {
     return () => {
       cancelled = true;
     };
-  }, [page, includeArchived]);
+  }, [page, includeArchived, isApprover, queueMode]);
 
   const totalPages = Math.max(1, Math.ceil(data.total / data.page_size));
 
   const handleToggleArchived = (e) => {
     setIncludeArchived(e.target.checked);
+    setPage(1);
+  };
+
+  const handleQueueChange = (mode) => {
+    setQueueMode(mode);
     setPage(1);
   };
 
@@ -77,6 +90,38 @@ export function RequisitionsList() {
           </Link>
         )}
       </div>
+
+      {isApprover && (
+        <div className="queue-tabs" role="tablist" aria-label="Approver queues">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={queueMode === 'all'}
+            className={`queue-tab ${queueMode === 'all' ? 'active' : ''}`}
+            onClick={() => handleQueueChange('all')}
+          >
+            All requisitions
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={queueMode === 'submitted'}
+            className={`queue-tab ${queueMode === 'submitted' ? 'active' : ''}`}
+            onClick={() => handleQueueChange('submitted')}
+          >
+            Submitted queue
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={queueMode === 'assigned'}
+            className={`queue-tab ${queueMode === 'assigned' ? 'active' : ''}`}
+            onClick={() => handleQueueChange('assigned')}
+          >
+            Assigned to me
+          </button>
+        </div>
+      )}
 
       <div className="req-toolbar">
         <label className="checkbox-label">
@@ -109,9 +154,13 @@ export function RequisitionsList() {
         <div className="req-state-card">
           <p className="req-empty-title">No requisitions found</p>
           <p className="req-empty-subtitle">
-            {includeArchived
-              ? 'There are no requisitions matching your view.'
-              : 'No active requisitions yet.'}
+            {queueMode === 'assigned'
+              ? 'No submitted requisitions are currently assigned to you.'
+              : queueMode === 'submitted'
+                ? 'No submitted requisitions are awaiting review.'
+                : includeArchived
+                  ? 'There are no requisitions matching your view.'
+                  : 'No active requisitions yet.'}
           </p>
         </div>
       ) : (

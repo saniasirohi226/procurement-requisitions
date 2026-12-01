@@ -1,0 +1,471 @@
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from fastapi import HTTPException, status
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from ..models import LineItem, Requisition, RequisitionEvent, User
+from ..schemas.requisitions import (
+    LineItemCreate,
+    LineItemResponse,
+    LineItemUpdate,
+    RequisitionCreate,
+    RequisitionDetailResponse,
+    RequisitionListResponse,
+    RequisitionSummaryResponse,
+    RequisitionUpdate,
+)
+
+
+def _serialize_audit_value(value: Any) -> Any:
+    """Convert Python values into JSON-safe audit representations (no floats)."""
+    if value is None:
+        return None
+    if isinstance(value, Decimal):
+        return f"{value.quantize(Decimal('0.01'))}"
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def _requisition_snapshot(req: Requisition) -> dict[str, Any]:
+    """Build a JSON-safe snapshot of a requisition for creation events."""
+    return {
+        "id": req.id,
+        "owner_id": req.owner_id,
+        "title": req.title,
+        "vendor_name": req.vendor_name,
+        "department": req.department,
+        "needed_by": req.needed_by.isoformat(),
+        "status": req.status,
+        "version": req.version,
+    }
+
+
+def _line_item_snapshot(item: LineItem) -> dict[str, Any]:
+    """Build a JSON-safe snapshot of a line item for create/delete events."""
+    return {
+        "id": item.id,
+        "requisition_id": item.requisition_id,
+        "description": item.description,
+        "ordered_qty": item.ordered_qty,
+        "unit_price": _serialize_audit_value(Decimal(item.unit_price)),
+        "received_qty": item.received_qty,
+    }
+
+
+def record_event(
+    db: Session,
+    *,
+    requisition_id: int,
+    actor_id: int,
+    event_type: str,
+    entity_type: str,
+    old_status: str | None = None,
+    new_status: str | None = None,
+    reason: str | None = None,
+    changes: dict[str, Any] | None = None,
+) -> RequisitionEvent:
+    """Add an audit event to the session without committing so caller owns the transaction."""
+    event = RequisitionEvent(
+        requisition_id=requisition_id,
+        actor_id=actor_id,
+        event_type=event_type,
+        entity_type=entity_type,
+        old_status=old_status,
+        new_status=new_status,
+        reason=reason,
+        changes=changes,
+    )
+    db.add(event)
+    return event
+
+
+def _visibility_clause(user: User):
+    """Shared SQL filter: requesters see own; approvers see everything except others' drafts."""
+    if user.role == "requester":
+        return Requisition.owner_id == user.id
+    return or_(Requisition.status != "draft", Requisition.owner_id == user.id)
+
+
+def get_visible_requisition(
+    db: Session, requisition_id: int, user: User
+) -> Requisition:
+    """Fetch a requisition if it exists and is visible to the user; 404 otherwise."""
+    req = db.scalar(
+        select(Requisition).where(
+            Requisition.id == requisition_id,
+            _visibility_clause(user),
+        )
+    )
+    if req is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Requisition not found",
+        )
+    return req
+
+
+def _require_draft_owner(req: Requisition, user: User) -> None:
+    """Ensure the user owns the requisition and it is in editable draft state."""
+    if req.owner_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Requisition not found",
+        )
+    if req.status != "draft":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft requisitions can be edited",
+        )
+    if req.archived_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Archived requisitions cannot be edited",
+        )
+
+
+def _compute_requisition_total(db: Session, requisition_id: int) -> Decimal:
+    """Compute requisition total in SQL from its line items."""
+    total = db.scalar(
+        select(
+            func.coalesce(
+                func.sum(LineItem.ordered_qty * LineItem.unit_price),
+                Decimal("0.00"),
+            )
+        ).where(LineItem.requisition_id == requisition_id)
+    )
+    return Decimal(total).quantize(Decimal("0.01"))
+
+
+def _build_detail_response(
+    db: Session, req: Requisition
+) -> RequisitionDetailResponse:
+    """Assemble a requisition detail payload with SQL-computed total and line items."""
+    total = _compute_requisition_total(db, req.id)
+    lines = db.scalars(
+        select(LineItem)
+        .where(LineItem.requisition_id == req.id)
+        .order_by(LineItem.id.asc())
+    ).all()
+    return RequisitionDetailResponse(
+        id=req.id,
+        owner_id=req.owner_id,
+        title=req.title,
+        vendor_name=req.vendor_name,
+        department=req.department,
+        needed_by=req.needed_by,
+        status=req.status,
+        archived_at=req.archived_at,
+        received_at=req.received_at,
+        version=req.version,
+        total=total,
+        created_at=req.created_at,
+        updated_at=req.updated_at,
+        line_items=[LineItemResponse.model_validate(line) for line in lines],
+    )
+
+
+def create_requisition(
+    db: Session, data: RequisitionCreate, user: User
+) -> RequisitionDetailResponse:
+    """Create a new draft requisition and record its creation event atomically."""
+    req = Requisition(
+        owner_id=user.id,
+        title=data.title,
+        vendor_name=data.vendor_name,
+        department=data.department,
+        needed_by=data.needed_by,
+        status="draft",
+        version=1,
+    )
+    db.add(req)
+    db.flush()
+
+    record_event(
+        db,
+        requisition_id=req.id,
+        actor_id=user.id,
+        event_type="created",
+        entity_type="requisition",
+        changes=_requisition_snapshot(req),
+    )
+    db.commit()
+    db.refresh(req)
+    return _build_detail_response(db, req)
+
+
+def list_requisitions(
+    db: Session,
+    user: User,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+    include_archived: bool = False,
+) -> RequisitionListResponse:
+    """List visible requisitions with grouped SQL totals, newest first."""
+    filters = [_visibility_clause(user)]
+    if not include_archived:
+        filters.append(Requisition.archived_at.is_(None))
+
+    total_count = db.scalar(select(func.count(Requisition.id)).where(*filters)) or 0
+
+    totals_subq = (
+        select(
+            LineItem.requisition_id.label("requisition_id"),
+            func.coalesce(
+                func.sum(LineItem.ordered_qty * LineItem.unit_price),
+                Decimal("0.00"),
+            ).label("total"),
+        )
+        .group_by(LineItem.requisition_id)
+        .subquery()
+    )
+
+    rows = db.execute(
+        select(
+            Requisition,
+            func.coalesce(totals_subq.c.total, Decimal("0.00")).label("total"),
+        )
+        .outerjoin(totals_subq, Requisition.id == totals_subq.c.requisition_id)
+        .where(*filters)
+        .order_by(Requisition.created_at.desc(), Requisition.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+
+    items = [
+        RequisitionSummaryResponse(
+            id=req.id,
+            owner_id=req.owner_id,
+            title=req.title,
+            vendor_name=req.vendor_name,
+            department=req.department,
+            needed_by=req.needed_by,
+            status=req.status,
+            archived_at=req.archived_at,
+            received_at=req.received_at,
+            version=req.version,
+            total=Decimal(total).quantize(Decimal("0.01")),
+            created_at=req.created_at,
+            updated_at=req.updated_at,
+        )
+        for req, total in rows
+    ]
+
+    return RequisitionListResponse(
+        items=items,
+        total=total_count,
+        page=page,
+        page_size=page_size,
+    )
+
+
+def get_requisition_detail(
+    db: Session, requisition_id: int, user: User
+) -> RequisitionDetailResponse:
+    """Return a visible requisition with its line items and SQL-computed total."""
+    req = get_visible_requisition(db, requisition_id, user)
+    return _build_detail_response(db, req)
+
+
+def update_requisition(
+    db: Session, requisition_id: int, data: RequisitionUpdate, user: User
+) -> RequisitionDetailResponse:
+    """Update editable fields on a draft requisition; no-op if nothing actually changed."""
+    req = get_visible_requisition(db, requisition_id, user)
+    _require_draft_owner(req, user)
+
+    changes: dict[str, dict[str, Any]] = {}
+    for field in data.model_fields_set:
+        new_val = getattr(data, field)
+        old_val = getattr(req, field)
+        if new_val != old_val:
+            changes[field] = {
+                "old": _serialize_audit_value(old_val),
+                "new": _serialize_audit_value(new_val),
+            }
+            setattr(req, field, new_val)
+
+    if changes:
+        record_event(
+            db,
+            requisition_id=req.id,
+            actor_id=user.id,
+            event_type="updated",
+            entity_type="requisition",
+            changes=changes,
+        )
+        db.commit()
+        db.refresh(req)
+
+    return _build_detail_response(db, req)
+
+
+def archive_requisition(
+    db: Session, requisition_id: int, user: User
+) -> RequisitionDetailResponse:
+    """Soft-archive a visible requisition and log an archived event."""
+    req = get_visible_requisition(db, requisition_id, user)
+    if req.archived_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Requisition is already archived",
+        )
+
+    now = datetime.now(timezone.utc)
+    req.archived_at = now
+    record_event(
+        db,
+        requisition_id=req.id,
+        actor_id=user.id,
+        event_type="archived",
+        entity_type="requisition",
+        changes={"archived_at": {"old": None, "new": now.isoformat()}},
+    )
+    db.commit()
+    db.refresh(req)
+    return _build_detail_response(db, req)
+
+
+def restore_requisition(
+    db: Session, requisition_id: int, user: User
+) -> RequisitionDetailResponse:
+    """Restore an archived requisition and log a restored event."""
+    req = get_visible_requisition(db, requisition_id, user)
+    if req.archived_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Requisition is not archived",
+        )
+
+    old_archived_at = _serialize_audit_value(req.archived_at)
+    req.archived_at = None
+    record_event(
+        db,
+        requisition_id=req.id,
+        actor_id=user.id,
+        event_type="restored",
+        entity_type="requisition",
+        changes={"archived_at": {"old": old_archived_at, "new": None}},
+    )
+    db.commit()
+    db.refresh(req)
+    return _build_detail_response(db, req)
+
+
+def _get_draft_line_item(
+    db: Session, requisition_id: int, line_id: int, user: User
+) -> tuple[Requisition, LineItem]:
+    """Verify requisition visibility, draft ownership, and line item membership."""
+    req = get_visible_requisition(db, requisition_id, user)
+    _require_draft_owner(req, user)
+
+    line = db.scalar(
+        select(LineItem).where(
+            LineItem.id == line_id,
+            LineItem.requisition_id == req.id,
+        )
+    )
+    if line is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Line item not found",
+        )
+    return req, line
+
+
+def add_line_item(
+    db: Session, requisition_id: int, data: LineItemCreate, user: User
+) -> LineItemResponse:
+    """Add a line item to a draft requisition and record its creation snapshot."""
+    req = get_visible_requisition(db, requisition_id, user)
+    _require_draft_owner(req, user)
+
+    line = LineItem(
+        requisition_id=req.id,
+        description=data.description,
+        ordered_qty=data.ordered_qty,
+        unit_price=data.unit_price,
+        received_qty=0,
+    )
+    db.add(line)
+    db.flush()
+
+    record_event(
+        db,
+        requisition_id=req.id,
+        actor_id=user.id,
+        event_type="created",
+        entity_type="line_item",
+        changes=_line_item_snapshot(line),
+    )
+    db.commit()
+    db.refresh(line)
+    return LineItemResponse.model_validate(line)
+
+
+def update_line_item(
+    db: Session,
+    requisition_id: int,
+    line_id: int,
+    data: LineItemUpdate,
+    user: User,
+) -> LineItemResponse:
+    """Update a line item on a draft requisition; no-op if no field actually changes."""
+    req, line = _get_draft_line_item(db, requisition_id, line_id, user)
+
+    changes: dict[str, dict[str, Any]] = {}
+    for field in data.model_fields_set:
+        new_val = getattr(data, field)
+        old_val = getattr(line, field)
+        if field == "unit_price":
+            old_cmp = Decimal(old_val).quantize(Decimal("0.01"))
+            new_cmp = Decimal(new_val).quantize(Decimal("0.01"))
+            changed = new_cmp != old_cmp
+        else:
+            changed = new_val != old_val
+
+        if changed:
+            changes[field] = {
+                "old": _serialize_audit_value(old_val),
+                "new": _serialize_audit_value(new_val),
+            }
+            setattr(line, field, new_val)
+
+    if changes:
+        record_event(
+            db,
+            requisition_id=req.id,
+            actor_id=user.id,
+            event_type="updated",
+            entity_type="line_item",
+            changes=changes,
+        )
+        db.commit()
+        db.refresh(line)
+
+    return LineItemResponse.model_validate(line)
+
+
+def delete_line_item(
+    db: Session, requisition_id: int, line_id: int, user: User
+) -> None:
+    """Delete a line item from a draft requisition and log its snapshot before removal."""
+    req, line = _get_draft_line_item(db, requisition_id, line_id, user)
+    snapshot = _line_item_snapshot(line)
+
+    db.delete(line)
+    record_event(
+        db,
+        requisition_id=req.id,
+        actor_id=user.id,
+        event_type="deleted",
+        entity_type="line_item",
+        changes=snapshot,
+    )
+    db.commit()

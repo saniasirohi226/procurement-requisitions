@@ -1,0 +1,124 @@
+from fastapi import APIRouter, Depends, Query, Response, status
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..models import User
+from ..schemas.requisitions import (
+    LineItemCreate,
+    LineItemResponse,
+    LineItemUpdate,
+    RequisitionCreate,
+    RequisitionDetailResponse,
+    RequisitionListResponse,
+    RequisitionUpdate,
+)
+from ..security import get_current_user, require_approver, require_requester
+from ..services import requisitions as req_service
+
+router = APIRouter(prefix="/requisitions", tags=["requisitions"])
+
+
+@router.post(
+    "",
+    response_model=RequisitionDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_requisition(
+    body: RequisitionCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_requester),
+) -> RequisitionDetailResponse:
+    return req_service.create_requisition(db, body, current_user)
+
+
+@router.get("", response_model=RequisitionListResponse)
+def list_requisitions(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    include_archived: bool = Query(False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> RequisitionListResponse:
+    return req_service.list_requisitions(
+        db,
+        current_user,
+        page=page,
+        page_size=page_size,
+        include_archived=include_archived,
+    )
+
+
+@router.get("/{requisition_id}", response_model=RequisitionDetailResponse)
+def get_requisition(
+    requisition_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> RequisitionDetailResponse:
+    return req_service.get_requisition_detail(db, requisition_id, current_user)
+
+
+@router.patch("/{requisition_id}", response_model=RequisitionDetailResponse)
+def update_requisition(
+    requisition_id: int,
+    body: RequisitionUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_requester),
+) -> RequisitionDetailResponse:
+    return req_service.update_requisition(db, requisition_id, body, current_user)
+
+
+@router.post("/{requisition_id}/archive", response_model=RequisitionDetailResponse)
+def archive_requisition(
+    requisition_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_approver),
+) -> RequisitionDetailResponse:
+    return req_service.archive_requisition(db, requisition_id, current_user)
+
+
+@router.post("/{requisition_id}/restore", response_model=RequisitionDetailResponse)
+def restore_requisition(
+    requisition_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_approver),
+) -> RequisitionDetailResponse:
+    return req_service.restore_requisition(db, requisition_id, current_user)
+
+
+@router.post(
+    "/{requisition_id}/lines",
+    response_model=LineItemResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_line_item(
+    requisition_id: int,
+    body: LineItemCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_requester),
+) -> LineItemResponse:
+    return req_service.add_line_item(db, requisition_id, body, current_user)
+
+
+@router.patch("/{requisition_id}/lines/{line_id}", response_model=LineItemResponse)
+def update_line_item(
+    requisition_id: int,
+    line_id: int,
+    body: LineItemUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_requester),
+) -> LineItemResponse:
+    return req_service.update_line_item(db, requisition_id, line_id, body, current_user)
+
+
+@router.delete(
+    "/{requisition_id}/lines/{line_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_line_item(
+    requisition_id: int,
+    line_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_requester),
+) -> Response:
+    req_service.delete_line_item(db, requisition_id, line_id, current_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

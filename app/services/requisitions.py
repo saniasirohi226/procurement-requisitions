@@ -229,6 +229,21 @@ def _escape_ilike(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _build_totals_subquery():
+    """Return a grouped SQL subquery of ordered line totals per requisition."""
+    return (
+        select(
+            LineItem.requisition_id.label("requisition_id"),
+            func.coalesce(
+                func.sum(LineItem.ordered_qty * LineItem.unit_price),
+                Decimal("0.00"),
+            ).label("total"),
+        )
+        .group_by(LineItem.requisition_id)
+        .subquery()
+    )
+
+
 def list_requisitions(
     db: Session,
     user: User,
@@ -302,17 +317,7 @@ def list_requisitions(
     elif overdue is False:
         filters.append(~overdue_expr)
 
-    totals_subq = (
-        select(
-            LineItem.requisition_id.label("requisition_id"),
-            func.coalesce(
-                func.sum(LineItem.ordered_qty * LineItem.unit_price),
-                Decimal("0.00"),
-            ).label("total"),
-        )
-        .group_by(LineItem.requisition_id)
-        .subquery()
-    )
+    totals_subq = _build_totals_subquery()
     total_expr = func.coalesce(totals_subq.c.total, Decimal("0.00"))
     status_order_expr = case(
         *[(Requisition.status == name, rank) for name, rank in _STATUS_ORDER.items()],

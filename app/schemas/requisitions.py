@@ -1,8 +1,16 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 # Always serialize money as a fixed 2-decimal string (never float)
 MoneyStr = Annotated[
@@ -227,3 +235,37 @@ class NeededByExtendRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     needed_by: date
+
+
+BulkApproveOutcome = Literal[
+    "approved",
+    "exceeds_limit",
+    "not_eligible",
+    "invalid_state",
+    "not_found",
+    "error",
+]
+
+
+class BulkApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[StrictInt] = Field(min_length=1, max_length=50)
+
+
+class BulkApproveItemResult(BaseModel):
+    id: int
+    title: str | None = None
+    outcome: BulkApproveOutcome
+    message: str
+
+
+class BulkApproveSummary(BaseModel):
+    requested: int
+    approved: int
+    refused: int
+
+
+class BulkApproveResponse(BaseModel):
+    results: list[BulkApproveItemResult]
+    summary: BulkApproveSummary

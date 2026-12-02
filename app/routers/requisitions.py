@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import User
 from ..schemas.requisitions import (
+    BulkApproveRequest,
+    BulkApproveResponse,
     LineItemCreate,
     LineItemResponse,
     LineItemUpdate,
@@ -71,6 +73,15 @@ def list_requisitions(
         order=order,
         assigned_to_me=assigned_to_me,
     )
+
+
+@router.post("/bulk-approve", response_model=BulkApproveResponse)
+def bulk_approve_requisitions(
+    body: BulkApproveRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_approver),
+) -> BulkApproveResponse:
+    return lifecycle_service.bulk_approve_requisitions(db, body.ids, current_user)
 
 
 @router.get("/{requisition_id}", response_model=RequisitionDetailResponse)

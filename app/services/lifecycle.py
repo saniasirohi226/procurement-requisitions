@@ -7,6 +7,9 @@ from sqlalchemy.orm import Session
 
 from ..models import LineItem, Receipt, Requisition, RequisitionApprover, User
 from ..schemas.requisitions import (
+    BulkApproveItemResult,
+    BulkApproveResponse,
+    BulkApproveSummary,
     NeededByExtendRequest,
     ReceiptCreate,
     RejectRequest,
@@ -15,9 +18,24 @@ from ..schemas.requisitions import (
 from .requisitions import (
     _build_detail_response,
     _compute_requisition_total,
+    _visibility_clause,
     get_visible_requisition,
     record_event,
 )
+
+
+class _LifecycleHTTPException(HTTPException):
+    """HTTPException carrying an internal machine-readable error_code for batch callers."""
+
+    def __init__(
+        self,
+        *,
+        status_code: int,
+        detail: str,
+        error_code: str | None = None,
+    ) -> None:
+        super().__init__(status_code=status_code, detail=detail)
+        self.error_code = error_code
 
 # Single source of truth for requisition status transitions:
 # (current_status, action) -> (new_status, event_type)
@@ -134,9 +152,10 @@ def _check_approver_eligibility(
         )
     ).all()
     if assigned_ids and actor.id not in assigned_ids:
-        raise HTTPException(
+        raise _LifecycleHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This requisition is assigned to other approvers; you are not eligible to decide on it.",
+            error_code="not_eligible",
         )
 
 
@@ -169,9 +188,10 @@ def approve_requisition(
     _check_approver_eligibility(db, req.id, user)
 
     if user.approval_limit is None:
-        raise HTTPException(
+        raise _LifecycleHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Your account does not have an approval limit set.",
+            error_code="exceeds_limit",
         )
 
     total = _compute_requisition_total(db, req.id)
@@ -200,15 +220,103 @@ def approve_requisition(
                 f"Total {total} exceeds your approval limit of {limit}. "
                 "No approver currently has a high enough limit."
             )
-        raise HTTPException(
+        raise _LifecycleHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=detail,
+            error_code="exceeds_limit",
         )
 
     _apply_transition(db, req, user, "approve")
     db.commit()
     db.refresh(req)
     return _build_detail_response(db, req)
+
+
+def _get_visible_title(db: Session, requisition_id: int, user: User) -> str | None:
+    """Read title only if visible to the user, then reset any read transaction."""
+    try:
+        return db.scalar(
+            select(Requisition.title).where(
+                Requisition.id == requisition_id,
+                _visibility_clause(user),
+            )
+        )
+    except Exception:
+        return None
+    finally:
+        db.rollback()
+
+
+def bulk_approve_requisitions(
+    db: Session, ids: list[int], user: User
+) -> BulkApproveResponse:
+    """Approve submitted requisitions independently in request order via approve_requisition."""
+    unique_ids = list(dict.fromkeys(ids))
+    results: list[BulkApproveItemResult] = []
+    approved_count = 0
+
+    for req_id in unique_ids:
+        try:
+            detail_resp = approve_requisition(db, req_id, user)
+        except HTTPException as exc:
+            db.rollback()
+            if exc.status_code == status.HTTP_404_NOT_FOUND:
+                outcome = "not_found"
+                title = None
+            elif exc.status_code == status.HTTP_409_CONFLICT:
+                outcome = "invalid_state"
+                title = _get_visible_title(db, req_id, user)
+            elif exc.status_code == status.HTTP_403_FORBIDDEN:
+                error_code = getattr(exc, "error_code", None)
+                if error_code == "exceeds_limit":
+                    outcome = "exceeds_limit"
+                elif error_code == "not_eligible":
+                    outcome = "not_eligible"
+                else:
+                    outcome = "error"
+                title = _get_visible_title(db, req_id, user)
+            else:
+                outcome = "error"
+                title = _get_visible_title(db, req_id, user)
+
+            results.append(
+                BulkApproveItemResult(
+                    id=req_id,
+                    title=title,
+                    outcome=outcome,
+                    message=str(exc.detail),
+                )
+            )
+        except Exception:
+            db.rollback()
+            results.append(
+                BulkApproveItemResult(
+                    id=req_id,
+                    title=_get_visible_title(db, req_id, user),
+                    outcome="error",
+                    message="Could not be processed; nothing was changed for this requisition",
+                )
+            )
+        else:
+            approved_count += 1
+            results.append(
+                BulkApproveItemResult(
+                    id=req_id,
+                    title=detail_resp.title,
+                    outcome="approved",
+                    message="Approved",
+                )
+            )
+
+    requested = len(unique_ids)
+    return BulkApproveResponse(
+        results=results,
+        summary=BulkApproveSummary(
+            requested=requested,
+            approved=approved_count,
+            refused=requested - approved_count,
+        ),
+    )
 
 
 def reject_requisition(

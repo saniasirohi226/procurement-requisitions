@@ -46,9 +46,13 @@ server computes it as the sum of quantity x unit price.
 | needed_by | date | |
 | status | text | draft, submitted, approved, ordered, received |
 | archived_at | timestamp | null = not archived |
-| received_at | timestamp | set when it becomes Received (weekly chart) |
-| version | int | optimistic locking |
+| received_at | timestamp | set once when `ordered -> received` completes (weekly chart) |
+| version | int | starts at 1; incremented on every status transition (`_apply_transition`) |
 | created_at, updated_at | timestamp | |
+
+Derived fields (never stored as DB columns):
+- `total`: computed in SQL as `COALESCE(SUM(ordered_qty * unit_price), 0.00)`.
+- `is_overdue`: derived in Python (`app/services/overdue.py`) and in SQL via `EXISTS` — true only when `status = 'ordered'`, `needed_by < current UTC date`, and at least one line has `received_qty < ordered_qty`.
 
 ## line_items
 | Column | Type | Notes |
@@ -108,6 +112,7 @@ server computes it as the sum of quantity x unit price.
 
 Audit-history rules:
 - **Created & deleted snapshots:** Requisition creation uses `event_type="created"` and `entity_type="requisition"`; line-item creation uses `event_type="created"` and `entity_type="line_item"`. In both cases, `changes` stores the initial snapshot of the created entity. Line-item deletion (`event_type="deleted"`, `entity_type="line_item"`) stores the deleted item's snapshot in `changes`.
+- **Lifecycle, receipt, assignment & needed-by events:** Status transitions record `event_type="status_change"` (or `"rejection"` with non-blank `reason`) on `entity_type="requisition"`. Line receipts record `event_type="receipt"` on `entity_type="line_item"` (`{"line_item_id", "quantity", "received_qty": {"old", "new"}}`). Needed-by extensions record `event_type="needed_by_extended"` (`{"needed_by": {"old", "new"}}`) and approver assignment/removal records `event_type="updated"` (`assigned_approver_ids: {"old", "new"}`) on `entity_type="requisition"`.
 - **Event ordering:** Retrieve history chronologically using `ORDER BY created_at ASC, id ASC`. Current indexes (`ix_requisition_events_requisition_id`, `ix_requisition_events_created_at`) are sufficient for now; no composite index yet.
 - **JSON serialization in `changes`:** Monetary values must be stored as decimal strings (e.g. `"45000.00"`), never floats. Dates must be ISO-formatted strings (`YYYY-MM-DD`), and timestamps must be ISO-formatted strings.
 - **Transaction atomicity:** Every business mutation and its corresponding `requisition_events` insert must be committed in the same database transaction; if either fails, both roll back.
@@ -135,6 +140,7 @@ the snapshot. If the date changes and passes again, it shows again.
 - Database: unique email, foreign keys, quantity > 0 (`ordered_qty` and receipt `quantity`), price >= 0,
   received_qty <= ordered_qty, allowed status values, rejection requires a non-blank reason (`ck_requisition_events_rejection_reason`).
 - Code: roles and ownership (including verifying an assigned user has `role = 'approver'`), status transitions, approval-limit check,
+  assigned-approver eligibility, remaining receipt quantity (`ordered_qty - received_qty`), needed-by strictly later extension,
   rejection reason validation (validated in code too for a friendly 422), lines editable only in Draft.
 
 ## Denormalised on purpose
@@ -148,7 +154,7 @@ transaction.
 - Text search on title/vendor. Fix: trigram or full-text index.
 - requisition_events growth. Fix: index on requisition_id, paginate.
 
-## Changes after the first draft (applied in migration a886ce47a837)
+## Changes after the first draft (applied in migrations a886ce47a837 and 3c1a0b615669)
 - Removed "rejected" from statuses (rejection is an event).
 - requisition_events became generic: entity_type (NOT NULL), JSONB changes,
   and extra event types (rejection, needed_by_extended).
@@ -156,3 +162,4 @@ transaction.
 - Lines cascade-delete with their requisition, but events use RESTRICT, so a
   requisition with history can never be deleted. Archiving is how things are
   hidden.
+- Added `requisition_approvers` (composite PK, `ON DELETE CASCADE` from `requisitions`, `ON DELETE RESTRICT` from `users`) and append-only `receipts` (`ON DELETE RESTRICT` from `line_items` and `users`, `ck_receipts_quantity_positive`) in migration `3c1a0b615669`.

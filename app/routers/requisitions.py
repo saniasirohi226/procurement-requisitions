@@ -43,9 +43,15 @@ def list_requisitions(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     include_archived: bool = Query(False),
+    q: str | None = Query(None),
     status_filter: Literal[
         "draft", "submitted", "approved", "ordered", "received"
     ] | None = Query(None, alias="status"),
+    department: str | None = Query(None),
+    owner_id: int | None = Query(None),
+    overdue: bool | None = Query(None),
+    sort: Literal["needed_by", "total", "status", "created_at"] = Query("created_at"),
+    order: Literal["asc", "desc"] = Query("desc"),
     assigned_to_me: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -56,7 +62,13 @@ def list_requisitions(
         page=page,
         page_size=page_size,
         include_archived=include_archived,
+        q=q,
         status_filter=status_filter,
+        department=department,
+        owner_id=owner_id,
+        overdue=overdue,
+        sort=sort,
+        order=order,
         assigned_to_me=assigned_to_me,
     )
 

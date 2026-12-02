@@ -3,8 +3,8 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import exists, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import case, exists, func, or_, select
+from sqlalchemy.orm import Session, joinedload
 
 from ..models import LineItem, Requisition, RequisitionApprover, RequisitionEvent, User
 from ..schemas.requisitions import (
@@ -19,6 +19,15 @@ from ..schemas.requisitions import (
     RequisitionUpdate,
 )
 from .overdue import is_requisition_overdue, overdue_sql_expr
+
+_STATUS_ORDER: dict[str, int] = {
+    "draft": 1,
+    "submitted": 2,
+    "approved": 3,
+    "ordered": 4,
+    "received": 5,
+}
+_VALID_ORDERS = {"asc", "desc"}
 
 
 def _serialize_audit_value(value: Any) -> Any:
@@ -99,7 +108,9 @@ def get_visible_requisition(
 ) -> Requisition:
     """Fetch a requisition if it exists and is visible to the user; 404 otherwise."""
     req = db.scalar(
-        select(Requisition).where(
+        select(Requisition)
+        .options(joinedload(Requisition.owner))
+        .where(
             Requisition.id == requisition_id,
             _visibility_clause(user),
         )
@@ -163,6 +174,7 @@ def _build_detail_response(
     return RequisitionDetailResponse(
         id=req.id,
         owner_id=req.owner_id,
+        owner_email=req.owner.email,
         title=req.title,
         vendor_name=req.vendor_name,
         department=req.department,
@@ -212,6 +224,11 @@ def create_requisition(
     return _build_detail_response(db, req)
 
 
+def _escape_ilike(value: str) -> str:
+    """Escape LIKE/ILIKE wildcards (%, _) and the backslash escape character."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def list_requisitions(
     db: Session,
     user: User,
@@ -219,10 +236,22 @@ def list_requisitions(
     page: int = 1,
     page_size: int = 20,
     include_archived: bool = False,
+    q: str | None = None,
     status_filter: str | None = None,
+    department: str | None = None,
+    owner_id: int | None = None,
+    overdue: bool | None = None,
+    sort: str = "created_at",
+    order: str = "desc",
     assigned_to_me: bool = False,
 ) -> RequisitionListResponse:
-    """List visible requisitions with grouped SQL totals, newest first."""
+    """List visible requisitions with SQL filters, sorting, grouped totals, and owner email."""
+    if status_filter is not None and status_filter not in _STATUS_ORDER:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid status filter.",
+        )
+
     filters = [_visibility_clause(user)]
     if not include_archived:
         filters.append(Requisition.archived_at.is_(None))
@@ -250,7 +279,28 @@ def list_requisitions(
     elif status_filter is not None:
         filters.append(Requisition.status == status_filter)
 
-    total_count = db.scalar(select(func.count(Requisition.id)).where(*filters)) or 0
+    if q is not None:
+        trimmed_q = q.strip()
+        if trimmed_q:
+            pattern = f"%{_escape_ilike(trimmed_q)}%"
+            filters.append(
+                or_(
+                    Requisition.title.ilike(pattern, escape="\\"),
+                    Requisition.vendor_name.ilike(pattern, escape="\\"),
+                )
+            )
+
+    if department is not None:
+        filters.append(func.lower(Requisition.department) == department.lower())
+
+    if owner_id is not None:
+        filters.append(Requisition.owner_id == owner_id)
+
+    overdue_expr = overdue_sql_expr()
+    if overdue is True:
+        filters.append(overdue_expr)
+    elif overdue is False:
+        filters.append(~overdue_expr)
 
     totals_subq = (
         select(
@@ -263,16 +313,47 @@ def list_requisitions(
         .group_by(LineItem.requisition_id)
         .subquery()
     )
+    total_expr = func.coalesce(totals_subq.c.total, Decimal("0.00"))
+    status_order_expr = case(
+        *[(Requisition.status == name, rank) for name, rank in _STATUS_ORDER.items()],
+        else_=len(_STATUS_ORDER) + 1,
+    )
+    sort_columns = {
+        "needed_by": Requisition.needed_by,
+        "total": total_expr,
+        "status": status_order_expr,
+        "created_at": Requisition.created_at,
+    }
+    if sort not in sort_columns:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid sort key.",
+        )
+    if order not in _VALID_ORDERS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid sort order.",
+        )
+    sort_expr = sort_columns[sort]
+    order_clauses = (
+        (sort_expr.asc(), Requisition.id.asc())
+        if order == "asc"
+        else (sort_expr.desc(), Requisition.id.desc())
+    )
+
+    total_count = db.scalar(select(func.count(Requisition.id)).where(*filters)) or 0
 
     rows = db.execute(
         select(
             Requisition,
-            func.coalesce(totals_subq.c.total, Decimal("0.00")).label("total"),
-            overdue_sql_expr().label("is_overdue"),
+            User.email.label("owner_email"),
+            total_expr.label("total"),
+            overdue_expr.label("is_overdue"),
         )
+        .join(User, Requisition.owner_id == User.id)
         .outerjoin(totals_subq, Requisition.id == totals_subq.c.requisition_id)
         .where(*filters)
-        .order_by(Requisition.created_at.desc(), Requisition.id.desc())
+        .order_by(*order_clauses)
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
@@ -281,6 +362,7 @@ def list_requisitions(
         RequisitionSummaryResponse(
             id=req.id,
             owner_id=req.owner_id,
+            owner_email=owner_email,
             title=req.title,
             vendor_name=req.vendor_name,
             department=req.department,
@@ -294,7 +376,7 @@ def list_requisitions(
             created_at=req.created_at,
             updated_at=req.updated_at,
         )
-        for req, total, is_overdue in rows
+        for req, owner_email, total, is_overdue in rows
     ]
 
     return RequisitionListResponse(

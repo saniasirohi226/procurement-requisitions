@@ -165,6 +165,7 @@ class RequisitionSummaryResponse(BaseModel):
 
     id: int
     owner_id: int
+    owner_email: str
     title: str
     vendor_name: str
     department: str

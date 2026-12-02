@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -8,6 +8,7 @@ from pydantic import (
     Field,
     PlainSerializer,
     StrictInt,
+    StrictStr,
     field_validator,
     model_validator,
 )
@@ -269,3 +270,38 @@ class BulkApproveSummary(BaseModel):
 class BulkApproveResponse(BaseModel):
     results: list[BulkApproveItemResult]
     summary: BulkApproveSummary
+
+
+class CommentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    body: StrictStr
+
+    @field_validator("body")
+    @classmethod
+    def validate_body(cls, v: str) -> str:
+        trimmed = v.strip()
+        if not trimmed:
+            raise ValueError("Comment body must not be blank")
+        if len(trimmed) > 2000:
+            raise ValueError("Comment body must be at most 2000 characters")
+        return trimmed
+
+
+class RequisitionTimelineEntryResponse(BaseModel):
+    id: int
+    requisition_id: int
+    actor_id: int
+    actor_email: str
+    actor_role: str
+    event_type: str
+    entity_type: str
+    old_status: str | None
+    new_status: str | None
+    reason: str | None
+    changes: dict[str, Any] | None
+    created_at: datetime
+
+
+class RequisitionTimelineResponse(BaseModel):
+    items: list[RequisitionTimelineEntryResponse]

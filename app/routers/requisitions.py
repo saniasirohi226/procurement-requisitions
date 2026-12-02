@@ -8,6 +8,7 @@ from ..models import User
 from ..schemas.requisitions import (
     BulkApproveRequest,
     BulkApproveResponse,
+    CommentCreate,
     LineItemCreate,
     LineItemResponse,
     LineItemUpdate,
@@ -17,6 +18,8 @@ from ..schemas.requisitions import (
     RequisitionCreate,
     RequisitionDetailResponse,
     RequisitionListResponse,
+    RequisitionTimelineEntryResponse,
+    RequisitionTimelineResponse,
     RequisitionUpdate,
 )
 from ..security import get_current_user, require_approver, require_requester
@@ -254,3 +257,26 @@ def remove_approver(
     return assignment_service.remove_approver(
         db, requisition_id, approver_id, current_user
     )
+
+
+@router.get("/{requisition_id}/timeline", response_model=RequisitionTimelineResponse)
+def get_requisition_timeline(
+    requisition_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> RequisitionTimelineResponse:
+    return req_service.get_requisition_timeline(db, requisition_id, current_user)
+
+
+@router.post(
+    "/{requisition_id}/comments",
+    response_model=RequisitionTimelineEntryResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_comment(
+    requisition_id: int,
+    body: CommentCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> RequisitionTimelineEntryResponse:
+    return req_service.add_comment(db, requisition_id, body, current_user)

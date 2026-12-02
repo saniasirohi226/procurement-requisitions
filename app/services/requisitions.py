@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, joinedload
 from ..models import LineItem, Requisition, RequisitionApprover, RequisitionEvent, User
 from ..schemas.requisitions import (
     AssignedApproverResponse,
+    CommentCreate,
     LineItemCreate,
     LineItemResponse,
     LineItemUpdate,
@@ -16,6 +17,8 @@ from ..schemas.requisitions import (
     RequisitionDetailResponse,
     RequisitionListResponse,
     RequisitionSummaryResponse,
+    RequisitionTimelineEntryResponse,
+    RequisitionTimelineResponse,
     RequisitionUpdate,
 )
 from .overdue import is_requisition_overdue, overdue_sql_expr
@@ -596,3 +599,69 @@ def delete_line_item(
         changes=snapshot,
     )
     db.commit()
+
+
+def _build_timeline_entry(
+    evt: RequisitionEvent, *, actor_email: str, actor_role: str
+) -> RequisitionTimelineEntryResponse:
+    """Build a timeline entry response from loaded event and actor attributes."""
+    return RequisitionTimelineEntryResponse(
+        id=evt.id,
+        requisition_id=evt.requisition_id,
+        actor_id=evt.actor_id,
+        actor_email=actor_email,
+        actor_role=actor_role,
+        event_type=evt.event_type,
+        entity_type=evt.entity_type,
+        old_status=evt.old_status,
+        new_status=evt.new_status,
+        reason=evt.reason,
+        changes=evt.changes,
+        created_at=evt.created_at,
+    )
+
+
+def get_requisition_timeline(
+    db: Session, requisition_id: int, user: User
+) -> RequisitionTimelineResponse:
+    """Return chronological audit and comment events for a visible requisition."""
+    req = get_visible_requisition(db, requisition_id, user)
+    rows = db.execute(
+        select(RequisitionEvent, User.email, User.role)
+        .join(User, RequisitionEvent.actor_id == User.id)
+        .where(RequisitionEvent.requisition_id == req.id)
+        .order_by(RequisitionEvent.created_at.asc(), RequisitionEvent.id.asc())
+    ).all()
+
+    return RequisitionTimelineResponse(
+        items=[
+            _build_timeline_entry(evt, actor_email=email, actor_role=role)
+            for evt, email, role in rows
+        ]
+    )
+
+
+def add_comment(
+    db: Session, requisition_id: int, data: CommentCreate, user: User
+) -> RequisitionTimelineEntryResponse:
+    """Record a comment event on a visible, non-archived requisition."""
+    req = get_visible_requisition(db, requisition_id, user)
+    if req.archived_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This requisition is archived. Restore it before doing anything else.",
+        )
+
+    actor_email = user.email
+    actor_role = user.role
+    evt = record_event(
+        db,
+        requisition_id=req.id,
+        actor_id=user.id,
+        event_type="comment",
+        entity_type="requisition",
+        changes={"body": data.body},
+    )
+    db.commit()
+    db.refresh(evt)
+    return _build_timeline_entry(evt, actor_email=actor_email, actor_role=actor_role)

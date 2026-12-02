@@ -13,18 +13,36 @@ const getBaseUrl = () => {
   return url.replace(/\/+$/, '');
 };
 
+async function parseErrorData(response) {
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    try {
+      return await response.json();
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const text = await response.text();
+    return text ? { detail: text } : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Centralized fetch client for backend API communication.
  *
  * @param {string} endpoint - API path (e.g. '/auth/login', '/me')
- * @param {object} [options={}] - fetch options (method, body, headers, skipAuthRedirect, etc.)
+ * @param {object} [options={}] - fetch options (method, body, headers, skipAuthRedirect, responseType, etc.)
  */
 export async function apiRequest(endpoint, options = {}) {
+  const { responseType, skipAuthRedirect, ...fetchOptions } = options;
   const baseUrl = getBaseUrl();
   const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const url = `${baseUrl}${normalizedEndpoint}`;
 
-  const headers = { ...options.headers };
+  const headers = { ...fetchOptions.headers };
 
   // Attach token if present
   const token = getToken();
@@ -33,7 +51,7 @@ export async function apiRequest(endpoint, options = {}) {
   }
 
   // If request has a body and is an object, serialize to JSON
-  let body = options.body;
+  let body = fetchOptions.body;
   if (body && typeof body === 'object' && !(body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(body);
@@ -42,7 +60,7 @@ export async function apiRequest(endpoint, options = {}) {
   let response;
   try {
     response = await fetch(url, {
-      ...options,
+      ...fetchOptions,
       headers,
       body,
     });
@@ -50,29 +68,11 @@ export async function apiRequest(endpoint, options = {}) {
     throw new Error('Unable to reach the server. Please check your connection and try again.');
   }
 
-  // Safely parse JSON or text response
-  let data = null;
-  const contentType = response.headers.get('content-type') || '';
-  if (contentType.includes('application/json')) {
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
-    }
-  } else {
-    try {
-      const text = await response.text();
-      data = text ? { detail: text } : null;
-    } catch {
-      data = null;
-    }
-  }
-
   // Handle 401 Unauthorized
   if (response.status === 401) {
     // If this request is NOT marked as skipAuthRedirect (e.g. login attempts shouldn't redirect),
     // clear token and redirect to /login
-    if (!options.skipAuthRedirect) {
+    if (!skipAuthRedirect) {
       removeToken();
       if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
         window.location.href = '/login';
@@ -82,6 +82,7 @@ export async function apiRequest(endpoint, options = {}) {
 
   // Handle HTTP error responses
   if (!response.ok) {
+    const data = await parseErrorData(response);
     let errorMessage = `Request failed with status ${response.status}`;
     if (data && typeof data === 'object') {
       if (typeof data.detail === 'string') {
@@ -107,6 +108,29 @@ export async function apiRequest(endpoint, options = {}) {
     error.status = response.status;
     error.data = data;
     throw error;
+  }
+
+  if (responseType === 'blob') {
+    const blob = await response.blob();
+    return { blob, headers: response.headers };
+  }
+
+  // Safely parse JSON or text response
+  let data = null;
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+  } else {
+    try {
+      const text = await response.text();
+      data = text ? { detail: text } : null;
+    } catch {
+      data = null;
+    }
   }
 
   return data;

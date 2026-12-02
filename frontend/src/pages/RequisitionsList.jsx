@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { BulkApproveResults } from '../components/BulkApproveResults';
 import { RequisitionFilters } from '../components/RequisitionFilters';
 import { RequisitionsTable } from '../components/RequisitionsTable';
 import { useDebouncedSearchParam } from '../hooks/useDebouncedSearchParam';
@@ -10,12 +11,32 @@ import './RequisitionsList.css';
 const DEFAULT_PAGE_SIZE = 20;
 const DEFAULT_SORT = 'created_at';
 const DEFAULT_ORDER = 'desc';
+const MAX_BULK_SELECTION = 50;
+
+function parseCsvFilename(contentDisposition) {
+  if (!contentDisposition) {
+    return 'open-commitments.csv';
+  }
+  const quotedMatch = contentDisposition.match(/filename="([^"]+)"/i);
+  if (quotedMatch?.[1]) {
+    const cleaned = quotedMatch[1].trim();
+    return cleaned || 'open-commitments.csv';
+  }
+  const unquotedMatch = contentDisposition.match(/filename=([^;\s]+)/i);
+  if (unquotedMatch?.[1]) {
+    const cleaned = unquotedMatch[1].trim();
+    return cleaned || 'open-commitments.csv';
+  }
+  return 'open-commitments.csv';
+}
 
 export function RequisitionsList() {
   const { user } = useAuth();
   const isApprover = user?.role === 'approver';
   const [searchParams, setSearchParams] = useSearchParams();
+  const searchParamsKey = searchParams.toString();
   const [resetVersion, setResetVersion] = useState(0);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const rawPage = Number.parseInt(searchParams.get('page') || '1', 10);
   const page = Number.isNaN(rawPage) || rawPage < 1 ? 1 : rawPage;
@@ -62,6 +83,20 @@ export function RequisitionsList() {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [selectionWarning, setSelectionWarning] = useState('');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [bulkApproving, setBulkApproving] = useState(false);
+  const [bulkResult, setBulkResult] = useState(null);
+  const [exporting, setExporting] = useState(false);
+
+  // Clear selection whenever page, filters, sort, search, or queue tab change
+  useEffect(() => {
+    setSelectedIds([]);
+    setSelectionWarning('');
+    setConfirmOpen(false);
+  }, [searchParamsKey, isApprover]);
 
   useEffect(() => {
     if (!isApprover) {
@@ -165,6 +200,7 @@ export function RequisitionsList() {
     sortParam,
     orderParam,
     searchParams,
+    reloadKey,
   ]);
 
   const pageSize = data.page_size || DEFAULT_PAGE_SIZE;
@@ -288,6 +324,105 @@ export function RequisitionsList() {
     });
   };
 
+  const handleToggleRow = (reqId) => {
+    setConfirmOpen(false);
+    if (selectedIds.includes(reqId)) {
+      setSelectionWarning('');
+      setSelectedIds(selectedIds.filter((id) => id !== reqId));
+      return;
+    }
+    if (selectedIds.length >= MAX_BULK_SELECTION) {
+      setSelectionWarning(
+        `You can select up to ${MAX_BULK_SELECTION} requisitions at a time.`
+      );
+      return;
+    }
+    setSelectionWarning('');
+    setSelectedIds([...selectedIds, reqId]);
+  };
+
+  const handleToggleAll = () => {
+    setConfirmOpen(false);
+    const visibleSubmittedIds = data.items
+      .filter((item) => item.status === 'submitted')
+      .map((item) => item.id);
+    if (visibleSubmittedIds.length === 0) {
+      return;
+    }
+
+    const selectedSet = new Set(selectedIds);
+    const hasAnyVisibleSelected = visibleSubmittedIds.some((id) =>
+      selectedSet.has(id)
+    );
+    if (hasAnyVisibleSelected) {
+      setSelectedIds([]);
+      setSelectionWarning('');
+      return;
+    }
+
+    if (visibleSubmittedIds.length > MAX_BULK_SELECTION) {
+      setSelectionWarning(
+        `You can select up to ${MAX_BULK_SELECTION} requisitions at a time.`
+      );
+      setSelectedIds(visibleSubmittedIds.slice(0, MAX_BULK_SELECTION));
+      return;
+    }
+
+    setSelectionWarning('');
+    setSelectedIds(visibleSubmittedIds);
+  };
+
+  const handleConfirmBulkApprove = async () => {
+    if (!isApprover || selectedIds.length === 0 || bulkApproving) {
+      return;
+    }
+    setBulkApproving(true);
+    setError('');
+    try {
+      const response = await api.post('/requisitions/bulk-approve', {
+        ids: selectedIds,
+      });
+      setBulkResult(response);
+      setSelectedIds([]);
+      setSelectionWarning('');
+      setConfirmOpen(false);
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setError(err.message || 'Bulk approval failed.');
+      setConfirmOpen(false);
+    } finally {
+      setBulkApproving(false);
+    }
+  };
+
+  const handleExportCsv = async () => {
+    if (!isApprover || exporting) {
+      return;
+    }
+    setExporting(true);
+    setError('');
+    try {
+      const { blob, headers } = await api.get('/exports/open-commitments.csv', {
+        responseType: 'blob',
+      });
+      const filename = parseCsvFilename(headers.get('content-disposition'));
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch (err) {
+      setError(err.message || 'Failed to export open commitments.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const displayedError = error || ownersError || selectionWarning;
+
   return (
     <main className="req-list-container">
       <div className="req-list-header">
@@ -298,11 +433,23 @@ export function RequisitionsList() {
           </p>
         </div>
 
-        {user?.role === 'requester' && (
-          <Link to="/requisitions/new" className="btn btn-primary">
-            New requisition
-          </Link>
-        )}
+        <div className="req-header-actions">
+          {user?.role === 'requester' && (
+            <Link to="/requisitions/new" className="btn btn-primary">
+              New requisition
+            </Link>
+          )}
+          {isApprover && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={exporting}
+              onClick={handleExportCsv}
+            >
+              {exporting ? 'Exporting...' : 'Export open commitments'}
+            </button>
+          )}
+        </div>
       </div>
 
       {isApprover && (
@@ -361,24 +508,78 @@ export function RequisitionsList() {
       />
 
       <div className="req-toolbar">
-        <label className="checkbox-label">
-          <input
-            type="checkbox"
-            checked={includeArchived}
-            onChange={handleToggleArchived}
-          />
-          <span>Include archived</span>
-        </label>
+        <div className="toolbar-left">
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={includeArchived}
+              onChange={handleToggleArchived}
+            />
+            <span>Include archived</span>
+          </label>
+
+          {isApprover && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={selectedIds.length === 0 || bulkApproving}
+              onClick={() => {
+                setError('');
+                setConfirmOpen(true);
+              }}
+            >
+              Approve selected ({selectedIds.length})
+            </button>
+          )}
+        </div>
 
         <span className="req-total-count">
           {data.total} {data.total === 1 ? 'match' : 'matches'}
         </span>
       </div>
 
-      {(error || ownersError) && (
+      {isApprover && confirmOpen && selectedIds.length > 0 && (
+        <div
+          className="bulk-confirm-card"
+          role="dialog"
+          aria-label="Confirm bulk approval"
+        >
+          <p className="bulk-confirm-text">
+            Approve {selectedIds.length} requisitions? Each one is checked
+            against your approval limit.
+          </p>
+          <div className="bulk-confirm-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={bulkApproving}
+              onClick={() => setConfirmOpen(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={bulkApproving}
+              onClick={handleConfirmBulkApprove}
+            >
+              {bulkApproving ? 'Approving...' : 'Confirm approve'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isApprover && bulkResult && (
+        <BulkApproveResults
+          result={bulkResult}
+          onDismiss={() => setBulkResult(null)}
+        />
+      )}
+
+      {displayedError && (
         <div className="alert alert-error" role="alert">
           <span className="alert-icon">⚠️</span>
-          <span className="alert-message">{error || ownersError}</span>
+          <span className="alert-message">{displayedError}</span>
         </div>
       )}
 
@@ -400,7 +601,13 @@ export function RequisitionsList() {
         </div>
       ) : (
         <>
-          <RequisitionsTable items={data.items} />
+          <RequisitionsTable
+            items={data.items}
+            isApprover={isApprover}
+            selectedIds={selectedIds}
+            onToggleRow={handleToggleRow}
+            onToggleAll={handleToggleAll}
+          />
 
           <div className="pagination-bar">
             <span className="pagination-info">

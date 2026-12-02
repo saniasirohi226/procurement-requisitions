@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { RequisitionTimeline } from '../components/RequisitionTimeline';
 import './RequisitionDetail.css';
 
 export function RequisitionDetail() {
@@ -35,6 +36,12 @@ export function RequisitionDetail() {
   const [extendError, setExtendError] = useState('');
   const [extendSuccess, setExtendSuccess] = useState('');
 
+  const [timelineItems, setTimelineItems] = useState([]);
+  const [timelineLoading, setTimelineLoading] = useState(true);
+  const [timelineError, setTimelineError] = useState('');
+  const [timelineNotVisible, setTimelineNotVisible] = useState(false);
+  const [timelineRefreshKey, setTimelineRefreshKey] = useState(0);
+
   const loadRequisition = useCallback(async () => {
     setLoadError('');
     try {
@@ -46,6 +53,40 @@ export function RequisitionDetail() {
       setLoading(false);
     }
   }, [id]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadTimeline() {
+      setTimelineLoading(true);
+      setTimelineError('');
+      setTimelineNotVisible(false);
+      try {
+        const data = await api.get(`/requisitions/${id}/timeline`);
+        if (!cancelled) {
+          setTimelineItems(Array.isArray(data?.items) ? data.items : []);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          if (err.status === 404) {
+            setTimelineNotVisible(true);
+            setTimelineItems([]);
+          } else {
+            setTimelineError(err.message || 'Failed to load timeline.');
+          }
+        }
+      } finally {
+        if (!cancelled) {
+          setTimelineLoading(false);
+        }
+      }
+    }
+
+    loadTimeline();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, timelineRefreshKey]);
 
   useEffect(() => {
     setLoading(true);
@@ -107,6 +148,7 @@ export function RequisitionDetail() {
       setActiveAction('archive');
       const updated = await api.post(`/requisitions/${requisition.id}/${actionLabel}`);
       setRequisition(updated);
+      setTimelineRefreshKey((k) => k + 1);
       setShowRejectForm(false);
       setActionSuccess(
         isArchived ? 'Requisition restored.' : 'Requisition archived.'
@@ -127,6 +169,7 @@ export function RequisitionDetail() {
       setActiveAction(action);
       const updated = await api.post(`/requisitions/${requisition.id}/${endpoint}`);
       setRequisition(updated);
+      setTimelineRefreshKey((k) => k + 1);
       setShowRejectForm(false);
       setActionSuccess(successMsg);
     } catch (err) {
@@ -168,6 +211,7 @@ export function RequisitionDetail() {
         reason: trimmed,
       });
       setRequisition(updated);
+      setTimelineRefreshKey((k) => k + 1);
       setShowRejectForm(false);
       setRejectReason('');
       setActionSuccess('Requisition rejected and returned to Draft.');
@@ -190,6 +234,7 @@ export function RequisitionDetail() {
         `/requisitions/${requisition.id}/approvers/${selectedApproverId}`
       );
       setRequisition(updated);
+      setTimelineRefreshKey((k) => k + 1);
       const added = approvers.find((a) => String(a.id) === String(selectedApproverId));
       setSelectedApproverId('');
       setAssignSuccess(
@@ -213,6 +258,7 @@ export function RequisitionDetail() {
         `/requisitions/${requisition.id}/approvers/${approver.id}`
       );
       setRequisition(updated);
+      setTimelineRefreshKey((k) => k + 1);
       setAssignSuccess(`Removed ${approver.email} from this requisition.`);
     } catch (err) {
       setAssignError(err.message || 'Failed to remove approver.');
@@ -249,6 +295,7 @@ export function RequisitionDetail() {
         { quantity: qty }
       );
       setRequisition(updated);
+      setTimelineRefreshKey((k) => k + 1);
       setReceiveQtyByLine((prev) => ({ ...prev, [line.id]: '' }));
       setReceiveSuccess(
         updated.status === 'received'
@@ -285,6 +332,7 @@ export function RequisitionDetail() {
         needed_by: newNeededBy,
       });
       setRequisition(updated);
+      setTimelineRefreshKey((k) => k + 1);
       setNewNeededBy('');
       setExtendSuccess(`Needed-by date extended to ${updated.needed_by}.`);
     } catch (err) {
@@ -292,6 +340,15 @@ export function RequisitionDetail() {
     } finally {
       setExtendBusy(false);
     }
+  };
+
+  const handlePostComment = async (trimmedBody) => {
+    const created = await api.post(`/requisitions/${requisition.id}/comments`, {
+      body: trimmedBody,
+    });
+    setTimelineItems((prev) =>
+      prev.some((item) => item.id === created.id) ? prev : [...prev, created]
+    );
   };
 
   if (loading) {
@@ -795,6 +852,16 @@ export function RequisitionDetail() {
           </div>
         )}
       </section>
+
+      <RequisitionTimeline
+        items={timelineItems}
+        lineItems={requisition.line_items}
+        loading={timelineLoading}
+        error={timelineError}
+        notVisible={timelineNotVisible}
+        isArchived={isArchived}
+        onPostComment={handlePostComment}
+      />
     </main>
   );
 }

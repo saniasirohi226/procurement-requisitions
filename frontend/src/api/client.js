@@ -1,4 +1,5 @@
 const TOKEN_STORAGE_KEY = 'auth_token';
+const DEFAULT_TIMEOUT_MS = 60000;
 
 export const getToken = () => localStorage.getItem(TOKEN_STORAGE_KEY);
 export const setToken = (token) => localStorage.setItem(TOKEN_STORAGE_KEY, token);
@@ -34,10 +35,16 @@ async function parseErrorData(response) {
  * Centralized fetch client for backend API communication.
  *
  * @param {string} endpoint - API path (e.g. '/auth/login', '/me')
- * @param {object} [options={}] - fetch options (method, body, headers, skipAuthRedirect, responseType, etc.)
+ * @param {object} [options={}] - fetch options (method, body, headers, skipAuthRedirect, responseType, timeoutMs, etc.)
  */
 export async function apiRequest(endpoint, options = {}) {
-  const { responseType, skipAuthRedirect, ...fetchOptions } = options;
+  const {
+    responseType,
+    skipAuthRedirect,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    signal: callerSignal,
+    ...fetchOptions
+  } = options;
   const baseUrl = getBaseUrl();
   const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const url = `${baseUrl}${normalizedEndpoint}`;
@@ -57,15 +64,51 @@ export async function apiRequest(endpoint, options = {}) {
     body = JSON.stringify(body);
   }
 
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort();
+    } else {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+
+  const timerId =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
   let response;
   try {
     response = await fetch(url, {
       ...fetchOptions,
       headers,
       body,
+      signal: controller.signal,
     });
-  } catch {
+  } catch (err) {
+    if (timedOut) {
+      throw new Error(
+        'The server took too long to respond (it may still be waking up). Please try again.'
+      );
+    }
+    if (err?.name === 'AbortError') {
+      throw err;
+    }
     throw new Error('Unable to reach the server. Please check your connection and try again.');
+  } finally {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
+    if (callerSignal) {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+    }
   }
 
   // Handle 401 Unauthorized

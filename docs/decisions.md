@@ -103,19 +103,68 @@ when I break the commit order on purpose.
 - **Approver queue & user directory:** `GET /users` and `GET /requisitions?assigned_to_me=true` are approver-only (`403` for requesters). `assigned_to_me=true` always filters to `submitted` requisitions assigned to the authenticated user (`422` if paired with another `status`).
 
 ## Decision 3
+Input validation happens at the edge (Pydantic). Business-state rules happen in the service, in a fixed order." Either approach works, so if you'd rather keep Antigravity's version, that's defensible too. I'd just pick one and log why.
 
-- **Chose:**
-- **Rejected:**
-- **Why:**
+## Frontend Requisition Lifecycle and Receiving
+
+### 1. Lifecycle Actions
+
+The requisition detail page provides lifecycle actions based on the current user's role, ownership, requisition status, and archive state.
+
+- Requesters can submit their own Draft requisitions.
+- Approvers can approve or reject Submitted requisitions.
+- Rejection requires a non-blank reason and returns the requisition to Draft.
+- Approvers can mark Approved requisitions as Ordered.
+- Archived requisitions do not expose lifecycle actions.
+
+The frontend controls action visibility for usability, but the backend remains responsible for enforcing authorization and business rules.
+
+### 2. Receiving and Needed-by Extension
+
+- Approvers can record receipts only for Ordered, non-archived requisitions.
+- Receipt quantities must be positive whole numbers and cannot exceed the remaining quantity on a line item.
+- Remaining quantity is calculated as `ordered_qty - received_qty`.
+- The frontend updates the requisition from the receipt endpoint's response.
+- The backend determines when all items have been received and changes the requisition status to Received.
+- Approvers can extend the needed-by date only while a requisition is Ordered and not archived.
+- The new needed-by date must be later than the existing date. It does not have to be later than the current date.
+- Duplicate receipt submissions are prevented while a receipt request is in progress.
+
+### 3. Error Handling and UI Feedback
+
+- Lifecycle, receiving, and date-extension actions display loading, success, and error feedback.
+- Exact server error messages are displayed to users, including approval-limit and validation errors.
+- The frontend does not duplicate backend business-rule enforcement.
+
+### 4. Audit Timeline Deferred
+
+The Audit Timeline section is intentionally omitted from the frontend until Goal 9 implements the backend requisition events retrieval endpoint.
+
+The frontend will not introduce a workaround or duplicate endpoint. Timeline retrieval and display will be handled as a separate task once the backend API is available.
 
 ## Decision 4
-
-- **Chose:**
-- **Rejected:**
-- **Why:**
+1. Filters only narrow the results. The visibility rule always applies first, so an approver filtering status=draft still can't see other people's Drafts.
+2. The status sort follows the lifecycle order (draft, submitted, approved, ordered, received), not alphabetical order.
+Every sort ends with id as a tie-breaker, and sort keys are a whitelist.
+3. The total match count uses the same filters, and a page past the end returns no items with a correct total.
+4. One query for the rows (total, is_overdue and owner_email included) and one for the count, so there is no N+1.
+ILIKE search is fine at this size. At scale, use a trigram index.
+5. Filter state lives in the URL, so refresh and back keep it.
 
 ## Decision 5
-
+~Each requisition is its own transaction, so a partial success is a feature (the README says "checks each individually").
+~Bulk approve reuses the single approve function, so the rules exist once.
+~At most 50 ids, duplicates removed, an empty list gives 422, and the whole request is 403 for requesters.
+~An id the user can't see is reported as not_found, so nothing leaks.
+~The export is approver-only, because requesters can only see their own requisitions.
+~The export includes archived Ordered requisitions (a hidden commitment is still a commitment) and marks them in the archived column.
+~Money is a plain decimal string like 1234.50, with no float and no thousands separators.
+~The file has a UTF-8 BOM so Excel reads it, and text cells starting with =, +, -, @, tab or CR get a leading ' to prevent formula injection.
+~The frontend downloads through the authenticated API client, because a plain link can't send the token.
 - **Chose:**
 - **Rejected:**
 - **Why:**
+~Comments are events in the existing append-only table, not a separate table. This is a change of mind from your first schema draft, which had a comments table. Reasons: one source of truth, the timeline gets them for free, and append-only behaviour is inherited. Update schema.md to remove the comments table from the draft.
+~Who can comment, and that archived requisitions block it.
+~The body rules, and that the server stores plain text and the frontend never renders HTML.
+~No edit or delete exists anywhere

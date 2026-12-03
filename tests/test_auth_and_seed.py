@@ -1,11 +1,24 @@
+from datetime import date
+from decimal import Decimal
+
 import pytest
 from fastapi import Depends
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.main import app
-from app.models import User
+from app.models import (
+    AlertDismissal,
+    LineItem,
+    Receipt,
+    Requisition,
+    RequisitionApprover,
+    RequisitionEvent,
+    User,
+)
+from app.schemas.requisitions import LineItemCreate, RequisitionCreate
 from app.security import create_token, require_approver, require_requester
-from seed import seed_users, DEMO_PASSWORD
+from app.services.requisitions import add_line_item, create_requisition
+from seed import DEMO_PASSWORD, DEMO_REQUISITIONS, seed_all, seed_users
 
 
 # Temporary dummy routes attached to the app to verify role guards via HTTP requests
@@ -167,3 +180,80 @@ def test_role_guard_approver_hitting_requester_route_returns_403(client, db_sess
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp_ok.status_code == 200
+
+
+def test_seed_all_creates_demo_requisitions_across_all_statuses_idempotently(db_session):
+    """seed_all seeds 5 users and 7 demo requisitions across all 5 statuses idempotently."""
+    first = seed_all(db_session)
+    assert len(first["users"]["created"]) == 5
+    assert len(first["users"]["skipped"]) == 0
+    assert len(first["requisitions"]["created"]) == len(DEMO_REQUISITIONS) == 7
+    assert len(first["requisitions"]["skipped"]) == 0
+
+    requisitions = db_session.scalars(select(Requisition)).all()
+    assert len(requisitions) == 7
+    by_title = {req.title: req for req in requisitions}
+
+    statuses = {req.status for req in requisitions}
+    assert statuses == {"draft", "submitted", "approved", "ordered", "received"}
+    assert all(req.archived_at is None for req in requisitions)
+    assert db_session.scalar(select(func.count(AlertDismissal.id))) == 0
+
+    line_items = db_session.scalars(select(LineItem)).all()
+    assert len(line_items) == 14
+
+    receipts = db_session.scalars(select(Receipt)).all()
+    assert len(receipts) == 3
+
+    demo5 = by_title["[DEMO-05] Safety PPE Restock"]
+    assert demo5.status == "ordered"
+    demo5_lines = {li.description: li for li in demo5.line_items}
+    assert demo5_lines["Steel-Toe Work Boots"].received_qty == 6
+    assert demo5_lines["Cut-Resistant Gloves (Box)"].received_qty == 0
+
+    demo7 = by_title["[DEMO-07] Automated Optical Inspection Unit"]
+    assert demo7.status == "received"
+    assert demo7.received_at is not None
+    assert all(li.received_qty == li.ordered_qty for li in demo7.line_items)
+
+    assignments = db_session.scalars(select(RequisitionApprover)).all()
+    assert len(assignments) == 5
+
+    events = db_session.scalars(select(RequisitionEvent)).all()
+    event_types = {ev.event_type for ev in events}
+    assert {"created", "updated", "status_change", "receipt"}.issubset(event_types)
+
+    # Create a custom non-demo requisition to confirm rerunning seed_all preserves existing data
+    requester1 = db_session.scalar(select(User).where(User.email == "requester1@demo.com"))
+    custom = create_requisition(
+        db_session,
+        RequisitionCreate(
+            title="Custom Existing Requisition",
+            vendor_name="Custom Vendor",
+            department="Finance",
+            needed_by=date.today(),
+        ),
+        requester1,
+    )
+    add_line_item(
+        db_session,
+        custom.id,
+        LineItemCreate(description="Custom Item", ordered_qty=2, unit_price=Decimal("50.00")),
+        requester1,
+    )
+
+    second = seed_all(db_session)
+    assert len(second["users"]["created"]) == 0
+    assert len(second["users"]["skipped"]) == 5
+    assert len(second["requisitions"]["created"]) == 0
+    assert len(second["requisitions"]["skipped"]) == 7
+
+    assert db_session.scalar(select(func.count(User.id))) == 5
+    assert db_session.scalar(select(func.count(Requisition.id))) == 8
+    assert db_session.scalar(select(func.count(LineItem.id))) == 15
+    assert db_session.scalar(select(func.count(Receipt.id))) == 3
+    assert db_session.scalar(select(func.count(RequisitionEvent.id))) == len(events) + 2
+    refreshed_custom = db_session.get(Requisition, custom.id)
+    assert refreshed_custom is not None
+    assert refreshed_custom.title == "Custom Existing Requisition"
+    assert refreshed_custom.status == "draft"

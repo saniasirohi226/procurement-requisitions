@@ -28,3 +28,9 @@ Changed: Rejected status removed; rollback test rewritten.
 - **Step 5 (Verification & tests):** Added `ReceiptCreate` boolean-rejection check and formal `pytest` suites (`tests/test_lifecycle.py`, `tests/test_receiving_overdue_extension.py`, `tests/test_assignments_and_queue.py`) against `TEST_DATABASE_URL`.
 - **Step 6 (Frontend workflow):** Added lifecycle action buttons, inline rejection form, per-line receiving controls, needed-by extension form, `Overdue` badge, and verified approver queue tabs (deferring the Audit Timeline panel to Goal 9).
 - **Remaining:** Goal 6 (full search/filter/sort), Goal 7 (bulk approve + CSV export), Goal 8 (dashboard), Goal 9 (timeline/comments endpoints + timeline UI), and Goal 10 (overdue alert dismissals).
+
+Decision: Change requisition-event deletion from CASCADE to RESTRICT.
+- Initially chosen: Use ON DELETE CASCADE so deleting a requisition would automatically delete its audit events.
+- Later reversed: Changed the event foreign key to ON DELETE RESTRICT and removed ORM delete-orphan behavior.
+- Why: Deleting a requisition must not silently erase its audit history. Preserving the complete, append-only audit trail was more important than automatic cascading deletion.
+- Final approach: Requisition events are protected from deletion through the requisition relationship; line items still use CASCADE.

@@ -1,56 +1,111 @@
 # Architecture
 
-Answer each of these, in your own words, once the system has taken real shape.
-
-- What are the moving pieces, and how do they talk to each other?
-- Where does each piece run?
-- What is the request path for one representative user action, end to end?
-- What did you decide *not* to build, and why?
 ## Moving pieces
-- **Browser:** React + Vite SPA (Vercel)
-- **API:** FastAPI on Render (`app/routers/`, `app/services/`, `app/schemas/`, `app/models.py`)
-- **Database:** PostgreSQL on Neon
 
-## How they talk
-Browser → HTTPS/JSON (`Authorization: Bearer <JWT>`) → FastAPI → SQLAlchemy 2.0 → PostgreSQL. Secrets (`DATABASE_URL`, `SECRET_KEY`, `CORS_ORIGINS`) live in environment variables, never in the repo.
+- **Frontend:** React + Vite single-page application, deployed on Vercel.
+- **Backend API:** FastAPI, deployed on Render. The code is organized into routers (`app/routers/`), services (`app/services/`), schemas (`app/schemas/`), models (`app/models.py`), and database configuration.
+- **Database:** PostgreSQL, hosted on Neon.
+- **Database migrations:** Alembic manages schema changes.
+- **Authentication:** JWT-based authentication with requester and approver roles.
 
-## Current state (Steps 1–6)
-- **Auth & users:** `POST /auth/login`, `GET /me`, and approver-only `GET /users` (`?role=requester|approver`).
-- **Requisitions & line items:** CRUD in `Draft`, `archive`/`restore`, grouped SQL totals, pagination, and derived `is_overdue` (`app/services/requisitions.py`, `app/services/overdue.py`).
-- **Lifecycle & receiving:** Single state machine in `app/services/lifecycle.py` (`submit`, `approve`, `reject`, `order`, `record_receipt`, `extend_needed_by`) with `SELECT ... FOR UPDATE` row locking and atomic audit events in `requisition_events`.
-- **Approver assignments & queues:** `PUT`/`DELETE /requisitions/{id}/approvers/{approver_id}` in `app/services/assignments.py`, `assigned_approvers` on detail responses, and `status` + `assigned_to_me=true` queue filters.
-- **Frontend:** Login, protected routes, requisition list with approver queue tabs (`All requisitions`, `Submitted queue`, `Assigned to me`), two-step draft create/edit, and detail page with lifecycle buttons, per-line receiving, needed-by extension, assigned approvers panel, and `Overdue` badge.
+## How the pieces communicate
 
-## Request path for one representative action: Approver approves or records final receipt
-1. Browser clicks **Approve** (`POST /requisitions/{id}/approve`) or **Receive** (`POST /requisitions/{id}/lines/{line_id}/receipts`) through `api/client.js`, which attaches the Bearer JWT.
-2. FastAPI router (`app/routers/requisitions.py`) runs `Depends(require_approver)` (`401` if unauthenticated, `403` if requester) and `Depends(get_db)` (one session per request; rolls back on any error).
-3. Service (`app/services/lifecycle.py`) checks visibility via `get_visible_requisition` (`404` on others' drafts), locks the `requisitions` row with `SELECT ... FOR UPDATE` + `populate_existing=True`, checks `archived_at` (`409`), and verifies status/rules (`approval_limit` and eligibility for `approve`; `remaining` quantity for `record_receipt`).
-4. For receiving, the service inserts an append-only `Receipt`, updates `line.received_qty`, stages a `receipt` event via `record_event`, calls `db.flush()` (since `autoflush=False`), checks in SQL whether all lines are complete, and if so runs `_apply_transition(..., "complete_receiving")` to set `status="received"`, `received_at`, bump `version`, and stage the `status_change` event.
-5. The service commits once and builds `RequisitionDetailResponse` (including server total, `is_overdue`, and `assigned_approvers`) from the loaded record.
+The browser communicates with the FastAPI backend over HTTPS using JSON requests. Authenticated requests include a Bearer JWT in the `Authorization` header.
 
-## Deliberately not building (yet)
-- Stretch ideas (email notifications, department budgets, multi-level chains, vendor catalog).
-- Frontend Audit Timeline panel is intentionally deferred until Goal 9's backend events endpoint is added.
-- Still remaining for Goals 6–10: search/filter/sort expansion, bulk approve + CSV export, dashboard metrics, timeline/comments endpoints, and overdue alert dismissals.
+The backend validates requests, applies business rules through service functions, and uses SQLAlchemy 2.0 to read from and write to PostgreSQL.
 
-## Deployment architecture(S2)
+Configuration and secrets are supplied through environment variables:
+- Frontend: `VITE_API_URL`
+- Backend: `DATABASE_URL`, `SECRET_KEY`, and `CORS_ORIGINS`
 
-Browser → React + Vite frontend (Vercel) → FastAPI backend (Render) → PostgreSQL (Neon)
+Secrets and environment-specific configuration are not committed to the repository.
 
-- The frontend gets the API address from `VITE_API_URL`, which is baked in at build time.
-- The backend reads `DATABASE_URL`, `SECRET_KEY` and `CORS_ORIGINS` from environment variables.
-- Database schema changes go through Alembic migrations.
-- The backend allows requests only from the origins listed in `CORS_ORIGINS`.
-- Login flow: `POST /auth/login` returns a token, then the frontend calls `GET /me` to load the user profile.
+## Where each piece runs
 
-## Request path: create a requisition
-Browser (React) -> API client adds the login token -> router checks the role
-(requester only) -> service function validates and writes the requisition and
-its "created" event -> one commit -> response with the server-calculated total.
-Routers only handle HTTP. All rules live in app/services.
+- **Browser:** Runs the React application served by Vercel.
+- **Frontend hosting:** Vercel builds and deploys the Vite application.
+- **Backend hosting:** Render runs the FastAPI application.
+- **Database hosting:** Neon hosts the PostgreSQL database.
+- **Local development:** The frontend and backend can also run locally, using environment-specific configuration.
+
+## Main application responsibilities
+
+### Authentication and roles
+- Login through `POST /auth/login`.
+- Load the authenticated user's profile through `GET /me`.
+- Requester and approver permissions are enforced by the backend.
+- Approver-only user listing and approval limits are supported.
+
+### Requisitions and line items
+- Requesters can create and edit their own draft requisitions.
+- Requisitions support line items, server-calculated totals, archiving, and restoration.
+- Search, filtering, sorting, and pagination are handled by the backend.
+- Requester and approver visibility rules are enforced server-side.
+
+### Requisition lifecycle
+- Supported statuses: Draft, Submitted, Approved, Ordered, and Received.
+- Approvers can approve or reject submitted requisitions, subject to approval limits and assignment rules.
+- Rejection requires a reason and returns the requisition to Draft.
+- Ordering and receiving are approver-only actions.
+- Partial receipts are recorded, and a requisition becomes Received when all line items are fully received.
+- Lifecycle operations use row locking and version updates to protect concurrent changes.
+
+### Approver assignments
+- Approvers can assign or remove other approvers from a requisition.
+- When assignments exist, only assigned approvers can approve or reject.
+- When no assignments exist, any approver can approve or reject.
+
+### Dashboard, bulk actions, and CSV
+- The dashboard displays approval counts, open commitments, overdue requisitions, department breakdowns, status breakdowns, and weekly receiving trends.
+- Bulk approval processes requisitions independently and reports individual outcomes.
+- CSV export provides open commitment information, including vendor, total, and needed-by date.
+
+### Timeline, comments, and overdue alerts
+- Requisition events provide an audit timeline of important actions.
+- Comments are stored as events and cannot be edited or deleted through the application.
+- Overdue alerts identify ordered requisitions with outstanding quantities past their needed-by date.
+- Approvers can dismiss alerts. An alert can become eligible to appear again if the needed-by date changes and the requisition later becomes overdue again.
+
+## Request path: approving a requisition
+
+1. An approver clicks **Approve** in the React application.
+2. The frontend API client sends `POST /requisitions/{id}/approve` with the Bearer JWT.
+3. FastAPI authenticates the user, checks the approver role, validates the request, and obtains a database session.
+4. The router calls the lifecycle service in `app/services/lifecycle.py`.
+5. The service checks requisition visibility, locks the requisition row, and verifies its status, archive state, approval limit, and approver assignment eligibility.
+6. If validation succeeds, the service updates the requisition status, increments its version, and records an audit event.
+7. The transaction is committed, and the updated requisition is returned to the frontend.
+
+The same separation of responsibilities applies to other actions: routers handle HTTP, schemas validate input and output, and services enforce business rules and manage database operations.
 
 ## Frontend structure
-- `api/client.js`: centralized fetch client that attaches the Bearer token, normalizes string (`403`/`404`/`409`) and array (`422`) server errors into readable messages, and logs out on `401`.
-- `AuthContext`: stores the logged-in user (`id`, `email`, `role`, `approval_limit`) from `GET /me`.
-- Pages: login, overview, requisition list (with pagination, `Include archived`, and approver-only queue tabs), two-step draft form (`new` and `edit`), and requisition detail (lifecycle actions, per-line receiving, needed-by extension, `Overdue` badge, and assigned approvers panel).
-- Action buttons are hidden by role/ownership/status for UX convenience, while the FastAPI backend remains authoritative.
+
+- `api/client.js`: Centralized API client that attaches authentication tokens and handles API errors.
+- `AuthContext`: Maintains the authenticated user's profile and role.
+- **Pages:** Login, dashboard, requisition list, draft creation/editing, requisition details, and overdue alerts.
+- **Components:** Navigation, requisition forms, line items, assigned approvers, audit timeline, comments, and reusable UI elements.
+
+The frontend hides actions that are unavailable to a user based on role, ownership, or requisition status. These checks improve usability; the backend remains responsible for enforcing permissions.
+
+## Deployment architecture
+
+Browser → React + Vite on Vercel → FastAPI on Render → PostgreSQL on Neon.
+
+- Vercel builds and serves the frontend.
+- `VITE_API_URL` configures the backend address used by the frontend.
+- Render runs the FastAPI backend.
+- Backend environment variables configure the database, JWT security, and allowed frontend origins.
+- Alembic migrations manage database schema changes.
+
+## Deliberately not built
+
+The project focuses on the required procurement and requisition workflows rather than additional enterprise features.
+
+The following were left out:
+- Email and push notifications.
+- Department budget management.
+- Multi-level approval chains.
+- Vendor catalog and purchase-order integrations.
+- External ERP or accounting integrations.
+
+These features could be added later, but were outside the scope of the implemented requirements and time limitations.

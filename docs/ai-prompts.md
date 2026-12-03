@@ -436,4 +436,50 @@ Rules:
   both tables and the PowerShell commands to apply and check the migration.
 
 Changes I did: User model should expose the assigned-approver relationship only if useful and Preserve the existing line-item relationship configuration unless a change is strictly necessary. Ensure receipt history is never deleted through ORM cascades, and verify that the database RESTRICT constraint blocks deletion of a line item with receipts
-Wrote the tests from the plan.
+Wrote the tests from the plan. 
+
+## UI Improvement — Collapsible Timeline and Comments
+
+On the existing Requisition Detail page, make the **Audit Timeline** and **Comments** sections collapsible using an accordion/dropdown-style interaction.
+
+### Requirements
+
+1. Keep Requisition Details, Line Items, and Assigned Approvers visible as they are currently.
+2. Make only the Audit Timeline and Comments sections collapsible.
+3. Both sections must be **collapsed by default** when the detail page opens.
+4. Clicking a section heading or its chevron expands that section.
+5. Clicking it again collapses the section.
+6. Timeline and Comments must expand and collapse independently. Opening one must not automatically close the other.
+7. Show a clear chevron indicator:
+   - Down arrow when collapsed.
+   - Up arrow when expanded.
+8. Preserve all existing functionality:
+   - Timeline entries, timestamps, actors, and event details.
+   - Comment history.
+   - Adding new comments.
+   - Existing loading, error, and empty states.
+   - Existing requester and approver permissions.
+9. Use the existing React and CSS patterns. Keep the styling consistent with the current Requisition Detail page.
+10. Make the section headings keyboard-accessible and provide appropriate expanded/collapsed accessibility attributes (`aria-expanded` and `aria-controls`).
+11. Do not change backend APIs, schemas, permissions, database models, or existing functionality.
+12. Do not introduce new dependencies.
+
+### Scope restrictions
+
+- Frontend changes only.
+- Do not modify Requisition Details, Line Items, or Assigned Approvers behavior.
+- Do not redesign the entire detail page.
+- Do not add unrelated features.
+- Do not commit changes.
+
+### Verification
+
+After implementation, verify:
+- Both sections start collapsed.
+- Each section expands and collapses independently.
+- Timeline content displays correctly.
+- Existing comments display correctly.
+- New comments can still be submitted.
+- The layout works on desktop and mobile.
+
+Explain the changed files and verification results in plain language. Stop after implementation and wait for my review.

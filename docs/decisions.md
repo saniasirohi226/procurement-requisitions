@@ -168,3 +168,8 @@ ILIKE search is fine at this size. At scale, use a trigram index.
 ~Who can comment, and that archived requisitions block it.
 ~The body rules, and that the server stores plain text and the frontend never renders HTML.
 ~No edit or delete exists anywhere
+
+~A new table alert_dismissals (requisition, approver, the needed-by date at the time of dismissal), unique per requisition and approver. This needs one migration.
+~An alert is a requisition that is overdue (the existing Day 2 rule), not archived, and, for approvers, not dismissed with the same needed-by date. A dismissal hides the alert only while the current needed-by still equals the saved date. If the date is extended and passes again, the dates differ, so the alert returns. No scheduler is needed.
+~Everyone who can see the requisition sees its alert (requesters see their own, approvers see all). Only an approver assigned to the requisition can dismiss it. A dismissal is a private view setting, so it writes no timeline event.
+~If the needed-by date is extended to another date that is still in the past, the alert returns immediately, because the date changed.

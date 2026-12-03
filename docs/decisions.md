@@ -247,4 +247,15 @@ The project focuses on the required procurement and requisition workflows. The f
 - External ERP and accounting integrations.
 - Automated scheduled alert notifications.
 
-These could be considered future enhancements, but were not necessary for the implemented requirements and also the time constraint. 
+These could be considered future enhancements, but were not necessary for the implemented requirements and also the time constraint.
+
+## 31. UI redesign, Light/Dark themes, and pixel-art footer
+
+- **Chose:** Redesigned the entire frontend using semantic CSS custom properties with dual **Evening** (light) and **Night** (dark) themes, an auth-aware Procurement Portal Hub on `/`, a global toast notification system (`window.notify`), an accessible mobile navigation drawer, and a seamless pixel-art `<canvas>` footer across every page.
+- **Rejected:** Keeping the plain single-theme layout, adding Tailwind or a third-party UI library, or inserting mock dashboard cards and placeholders not backed by existing backend APIs.
+- **Why:** The initial UI felt monotonous and empty. Introducing cohesive typography (`Space Grotesk`, `Geist`, `Geist Mono`), depth, subtle motion, both Light and Dark themes, and an illustrated footer gave the portal a warmer, more intentional visual identity while preserving every existing route, permission rule, and backend contract.
+- **Additional decisions:**
+  - **Light & Dark theme system:** Added an inline `<head>` pre-paint script that applies `'procurement-portal-theme'` from `localStorage` (falling back to OS `prefers-color-scheme`) to prevent theme flash, exposed `window.setSiteTheme(mode)` with cross-tab `storage` sync, updated `<meta name="theme-color">`, and converted all existing pages and status badges to theme tokens.
+  - **Auth-aware Home & Dashboard:** Logged-out visitors see only the Procurement Portal hero with an isometric conveyor SVG backdrop; logged-in users see the dashboard mounted in `#dashboard-root` with KPIs (`GET /dashboard`), Pending Approvals (real `Approve` / inline `Reject` for approvers, no invented `"Hold"` button), Active Orders filter chips, Recent Activities (aggregated from real requisition timelines), and a requester-only `New Request` modal.
+  - **Global pixel-art footer:** Rendered a 360×135 pixel scene on every page (logged-in and logged-out) with distinct Evening and Night palettes synced via `window.setFooterTheme` and a `MutationObserver` on `<html>`, a two-layer top dissolve into the page background (`mask-image` plus multi-stop overlay), responsive square-pixel aspect ratios (`360/113` on tablet/desktop, `360/135` on mobile), reduced-motion and off-screen pausing, and a continuous ground bar containing only real site links and computed copyright year.
+  - **Global notifications:** Replaced ad-hoc inline `"Saved."` / success banners and `window.confirm` archive dialogs with the dependency-free `window.notify` stack (top-right, 5s auto-dismiss with hover/focus pause, max 3 visible with queueing).

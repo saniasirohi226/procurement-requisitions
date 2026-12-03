@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
+import notify from '../notifications/notify';
 import './RequisitionForm.css';
 
 export function RequisitionNew() {
@@ -45,9 +46,12 @@ export function RequisitionNew() {
         department: trimmedDept,
         needed_by: neededBy,
       });
+      notify.success(`Draft requisition #${created.id} created.`);
       navigate(`/requisitions/${created.id}/edit`, { replace: true });
     } catch (err) {
-      setError(err.message || 'Failed to create requisition draft.');
+      const msg = err.message || 'Failed to create requisition draft.';
+      setError(msg);
+      notify.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -70,7 +74,9 @@ export function RequisitionNew() {
       <section className="form-card">
         {error && (
           <div className="alert alert-error" role="alert">
-            <span className="alert-icon">⚠️</span>
+            <span className="material-symbols-outlined alert-icon" aria-hidden="true">
+              error
+            </span>
             <span className="alert-message">{error}</span>
           </div>
         )}

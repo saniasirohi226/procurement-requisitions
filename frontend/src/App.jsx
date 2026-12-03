@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './auth/AuthContext';
 import { ProtectedRoute } from './auth/ProtectedRoute';
 import { NavBar } from './components/NavBar';
+import { PixelFooter } from './components/PixelFooter';
 import { AlertsProvider } from './context/AlertsContext';
 import { Alerts } from './pages/Alerts';
 import { Login } from './pages/Login';
@@ -16,7 +17,8 @@ function AppLayout({ children }) {
   return (
     <div className="app-layout">
       <NavBar />
-      {children}
+      <div className="app-main">{children}</div>
+      <PixelFooter />
     </div>
   );
 }
@@ -31,10 +33,16 @@ export function App() {
             <Route
               path="/"
               element={
+                <AppLayout>
+                  <Home />
+                </AppLayout>
+              }
+            />
+            <Route
+              path="/dashboard"
+              element={
                 <ProtectedRoute>
-                  <AppLayout>
-                    <Home />
-                  </AppLayout>
+                  <Navigate to="/" replace />
                 </ProtectedRoute>
               }
             />

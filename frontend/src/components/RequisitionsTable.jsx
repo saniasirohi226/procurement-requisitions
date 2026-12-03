@@ -90,7 +90,7 @@ export function RequisitionsTable({
                 </div>
               </td>
               <td className="num-col money-cell">${req.total}</td>
-              <td>{req.needed_by}</td>
+              <td className="font-mono">{req.needed_by}</td>
               <td>{req.owner_email}</td>
             </tr>
           ))}

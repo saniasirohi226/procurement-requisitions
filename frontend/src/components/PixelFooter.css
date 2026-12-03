@@ -1,0 +1,193 @@
+.pixel-footer {
+  width: 100%;
+  margin-top: auto;
+  position: relative;
+  z-index: 10;
+  background-color: var(--surface);
+  transition: background-color var(--duration-theme) ease;
+}
+
+.pixel-footer-scene {
+  position: relative;
+  width: 100%;
+  line-height: 0;
+  display: block;
+}
+
+/* Layer 2: Multi-stop ease-in-out top overlay using theme surface color */
+.pixel-footer-scene::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: clamp(96px, 14vw, 220px);
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--surface) 100%, transparent) 0%,
+    color-mix(in srgb, var(--surface) 97%, transparent) 10%,
+    color-mix(in srgb, var(--surface) 90%, transparent) 20%,
+    color-mix(in srgb, var(--surface) 78%, transparent) 32%,
+    color-mix(in srgb, var(--surface) 62%, transparent) 44%,
+    color-mix(in srgb, var(--surface) 44%, transparent) 56%,
+    color-mix(in srgb, var(--surface) 28%, transparent) 68%,
+    color-mix(in srgb, var(--surface) 14%, transparent) 80%,
+    color-mix(in srgb, var(--surface) 4%, transparent) 91%,
+    color-mix(in srgb, var(--surface) 0%, transparent) 100%
+  );
+  transition: background var(--duration-theme) ease;
+}
+
+/* Layer 1: Long eased alpha mask on the canvas wrapper */
+.pixel-footer-mask {
+  width: 100%;
+  overflow: hidden;
+  line-height: 0;
+  display: block;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0.04) 8%,
+    rgba(0, 0, 0, 0.15) 18%,
+    rgba(0, 0, 0, 0.35) 30%,
+    rgba(0, 0, 0, 0.65) 45%,
+    rgba(0, 0, 0, 0.90) 60%,
+    rgba(0, 0, 0, 1) 72%,
+    rgba(0, 0, 0, 1) 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0.04) 8%,
+    rgba(0, 0, 0, 0.15) 18%,
+    rgba(0, 0, 0, 0.35) 30%,
+    rgba(0, 0, 0, 0.65) 45%,
+    rgba(0, 0, 0, 0.90) 60%,
+    rgba(0, 0, 0, 1) 72%,
+    rgba(0, 0, 0, 1) 100%
+  );
+}
+
+.pixel-footer-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 360 / 113;
+  object-fit: cover;
+  object-position: bottom center;
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-crisp-edges;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  background: transparent;
+  cursor: crosshair;
+}
+
+@media (max-width: 639px) {
+  .pixel-footer-canvas {
+    aspect-ratio: 360 / 135;
+  }
+}
+
+.footer-ground-bar {
+  width: 100%;
+  background-color: #1F1016;
+  color: #FFFFFF;
+  transition: background-color var(--duration-theme) ease;
+}
+
+.dark .footer-ground-bar {
+  background-color: #080B12;
+}
+
+.footer-ground-inner {
+  max-width: var(--container-max);
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-8) calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  flex-wrap: wrap;
+}
+
+.footer-brand-block {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.footer-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.footer-brand-title {
+  font-family: var(--font-headline);
+  font-size: var(--text-title-md-size);
+  line-height: var(--text-title-md-lh);
+  font-weight: 600;
+  color: #FFFFFF;
+}
+
+.footer-brand-tagline {
+  font-size: var(--text-body-sm-size);
+  line-height: var(--text-body-sm-lh);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.footer-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.footer-pill-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #FFFFFF;
+  text-decoration: none;
+  font-family: var(--font-body);
+  font-size: var(--text-label-md-size);
+  line-height: var(--text-label-md-lh);
+  letter-spacing: var(--text-label-md-ls);
+  font-weight: 500;
+  transition: background-color var(--duration-state) var(--ease-state),
+    border-color var(--duration-state) var(--ease-state);
+}
+
+.footer-pill-link:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.footer-pill-link:focus-visible {
+  outline: 2px solid #FFFFFF;
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .footer-ground-inner {
+    padding: var(--space-6) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .footer-pill-link {
+    min-height: 40px;
+  }
+}
+
+@media print {
+  .pixel-footer-scene {
+    display: none;
+  }
+}

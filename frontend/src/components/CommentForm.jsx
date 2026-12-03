@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import notify from '../notifications/notify';
 
 const MAX_COMMENT_LENGTH = 2000;
 
@@ -10,7 +11,6 @@ export function CommentForm({ isArchived, timelineUnavailable, onPostComment }) 
   const [body, setBody] = useState('');
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
   const inFlightRef = useRef(false);
 
   if (timelineUnavailable) {
@@ -42,13 +42,14 @@ export function CommentForm({ isArchived, timelineUnavailable, onPostComment }) 
     inFlightRef.current = true;
     setPosting(true);
     setError('');
-    setSuccess('');
     try {
       await onPostComment(trimmed);
       setBody('');
-      setSuccess('Comment posted.');
+      notify.success('Comment posted.');
     } catch (err) {
-      setError(err.message || 'Failed to post comment.');
+      const msg = err.message || 'Failed to post comment.';
+      setError(msg);
+      notify.error(msg);
     } finally {
       inFlightRef.current = false;
       setPosting(false);
@@ -75,15 +76,10 @@ export function CommentForm({ isArchived, timelineUnavailable, onPostComment }) 
 
       {error && (
         <div className="alert alert-error" role="alert">
-          <span className="alert-icon">⚠️</span>
+          <span className="material-symbols-outlined alert-icon" aria-hidden="true">
+            error
+          </span>
           <span className="alert-message">{error}</span>
-        </div>
-      )}
-
-      {success && (
-        <div className="alert alert-success" role="status">
-          <span className="alert-icon">✓</span>
-          <span className="alert-message">{success}</span>
         </div>
       )}
 
@@ -97,7 +93,6 @@ export function CommentForm({ isArchived, timelineUnavailable, onPostComment }) 
         onChange={(e) => {
           setBody(e.target.value);
           if (error) setError('');
-          if (success) setSuccess('');
         }}
         onKeyDown={handleKeyDown}
       />

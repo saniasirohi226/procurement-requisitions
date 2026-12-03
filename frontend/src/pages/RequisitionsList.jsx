@@ -6,6 +6,7 @@ import { BulkApproveResults } from '../components/BulkApproveResults';
 import { RequisitionFilters } from '../components/RequisitionFilters';
 import { RequisitionsTable } from '../components/RequisitionsTable';
 import { useDebouncedSearchParam } from '../hooks/useDebouncedSearchParam';
+import notify from '../notifications/notify';
 import './RequisitionsList.css';
 
 const DEFAULT_PAGE_SIZE = 20;
@@ -332,9 +333,9 @@ export function RequisitionsList() {
       return;
     }
     if (selectedIds.length >= MAX_BULK_SELECTION) {
-      setSelectionWarning(
-        `You can select up to ${MAX_BULK_SELECTION} requisitions at a time.`
-      );
+      const msg = `You can select up to ${MAX_BULK_SELECTION} requisitions at a time.`;
+      setSelectionWarning(msg);
+      notify.warning(msg);
       return;
     }
     setSelectionWarning('');
@@ -361,9 +362,9 @@ export function RequisitionsList() {
     }
 
     if (visibleSubmittedIds.length > MAX_BULK_SELECTION) {
-      setSelectionWarning(
-        `You can select up to ${MAX_BULK_SELECTION} requisitions at a time.`
-      );
+      const msg = `You can select up to ${MAX_BULK_SELECTION} requisitions at a time.`;
+      setSelectionWarning(msg);
+      notify.warning(msg);
       setSelectedIds(visibleSubmittedIds.slice(0, MAX_BULK_SELECTION));
       return;
     }
@@ -387,8 +388,17 @@ export function RequisitionsList() {
       setSelectionWarning('');
       setConfirmOpen(false);
       setReloadKey((k) => k + 1);
+      const approvedCount = response?.summary?.approved ?? 0;
+      const refusedCount = response?.summary?.refused ?? 0;
+      if (refusedCount === 0) {
+        notify.success(`Approved ${approvedCount} ${approvedCount === 1 ? 'requisition' : 'requisitions'}.`);
+      } else {
+        notify.warning(`Bulk approval finished: ${approvedCount} approved, ${refusedCount} not approved.`);
+      }
     } catch (err) {
-      setError(err.message || 'Bulk approval failed.');
+      const msg = err.message || 'Bulk approval failed.';
+      setError(msg);
+      notify.error(msg);
       setConfirmOpen(false);
     } finally {
       setBulkApproving(false);
@@ -414,8 +424,11 @@ export function RequisitionsList() {
       link.click();
       link.remove();
       URL.revokeObjectURL(objectUrl);
+      notify.success(`Exported ${filename}.`);
     } catch (err) {
-      setError(err.message || 'Failed to export open commitments.');
+      const msg = err.message || 'Failed to export open commitments.';
+      setError(msg);
+      notify.error(msg);
     } finally {
       setExporting(false);
     }
@@ -578,7 +591,9 @@ export function RequisitionsList() {
 
       {displayedError && (
         <div className="alert alert-error" role="alert">
-          <span className="alert-icon">⚠️</span>
+          <span className="material-symbols-outlined alert-icon" aria-hidden="true">
+            error
+          </span>
           <span className="alert-message">{displayedError}</span>
         </div>
       )}

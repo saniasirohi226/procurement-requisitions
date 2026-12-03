@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import notify from '../notifications/notify';
 import './RequisitionForm.css';
 
 const POSITIVE_INT_RE = /^[1-9]\d*$/;
@@ -34,7 +35,6 @@ export function RequisitionEdit() {
   const [department, setDepartment] = useState('');
   const [neededBy, setNeededBy] = useState('');
   const [headerError, setHeaderError] = useState('');
-  const [headerMessage, setHeaderMessage] = useState('');
   const [savingHeader, setSavingHeader] = useState(false);
 
   // Add-line form fields
@@ -80,7 +80,6 @@ export function RequisitionEdit() {
     if (!requisition) return;
 
     setHeaderError('');
-    setHeaderMessage('');
 
     const trimmedTitle = title.trim();
     const trimmedVendor = vendorName.trim();
@@ -111,7 +110,7 @@ export function RequisitionEdit() {
     if (neededBy !== requisition.needed_by) patch.needed_by = neededBy;
 
     if (Object.keys(patch).length === 0) {
-      setHeaderMessage('No changes to save.');
+      notify.info('No changes to save.');
       return;
     }
 
@@ -120,9 +119,11 @@ export function RequisitionEdit() {
       const updated = await api.patch(`/requisitions/${id}`, patch);
       setRequisition(updated);
       syncHeaderFields(updated);
-      setHeaderMessage('Saved.');
+      notify.success('Requisition details saved.');
     } catch (err) {
-      setHeaderError(err.message || 'Failed to update requisition.');
+      const msg = err.message || 'Failed to update requisition.';
+      setHeaderError(msg);
+      notify.error(msg);
     } finally {
       setSavingHeader(false);
     }
@@ -149,8 +150,11 @@ export function RequisitionEdit() {
       setNewQty('1');
       setNewPrice('');
       await loadRequisition();
+      notify.success('Line item added.');
     } catch (err) {
-      setLineError(err.message || 'Failed to add line item.');
+      const msg = err.message || 'Failed to add line item.';
+      setLineError(msg);
+      notify.error(msg);
     } finally {
       setLineBusy(false);
     }
@@ -197,8 +201,11 @@ export function RequisitionEdit() {
       await api.patch(`/requisitions/${id}/lines/${line.id}`, patch);
       setEditingLineId(null);
       await loadRequisition();
+      notify.success('Line item updated.');
     } catch (err) {
-      setLineError(err.message || 'Failed to update line item.');
+      const msg = err.message || 'Failed to update line item.';
+      setLineError(msg);
+      notify.error(msg);
     } finally {
       setLineBusy(false);
     }
@@ -213,8 +220,11 @@ export function RequisitionEdit() {
         setEditingLineId(null);
       }
       await loadRequisition();
+      notify.success('Line item removed.');
     } catch (err) {
-      setLineError(err.message || 'Failed to remove line item.');
+      const msg = err.message || 'Failed to remove line item.';
+      setLineError(msg);
+      notify.error(msg);
     } finally {
       setLineBusy(false);
     }
@@ -238,7 +248,9 @@ export function RequisitionEdit() {
           ← Back to requisitions
         </Link>
         <div className="alert alert-error" role="alert">
-          <span className="alert-icon">⚠️</span>
+          <span className="material-symbols-outlined alert-icon" aria-hidden="true">
+            error
+          </span>
           <span className="alert-message">{loadError}</span>
         </div>
       </main>
@@ -274,7 +286,9 @@ export function RequisitionEdit() {
 
       {!canEdit && (
         <div className="alert alert-error" role="alert">
-          <span className="alert-icon">⚠️</span>
+          <span className="material-symbols-outlined alert-icon" aria-hidden="true">
+            error
+          </span>
           <span className="alert-message">
             Only the owner of an active draft requisition can edit it.
           </span>
@@ -287,13 +301,10 @@ export function RequisitionEdit() {
 
         {headerError && (
           <div className="alert alert-error" role="alert">
-            <span className="alert-icon">⚠️</span>
+            <span className="material-symbols-outlined alert-icon" aria-hidden="true">
+              error
+            </span>
             <span className="alert-message">{headerError}</span>
-          </div>
-        )}
-        {headerMessage && (
-          <div className="alert alert-success" role="status">
-            <span>{headerMessage}</span>
           </div>
         )}
 
@@ -374,7 +385,9 @@ export function RequisitionEdit() {
 
         {lineError && (
           <div className="alert alert-error" role="alert">
-            <span className="alert-icon">⚠️</span>
+            <span className="material-symbols-outlined alert-icon" aria-hidden="true">
+              error
+            </span>
             <span className="alert-message">{lineError}</span>
           </div>
         )}

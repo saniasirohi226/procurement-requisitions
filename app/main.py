@@ -4,7 +4,7 @@ from sqlalchemy import text
 
 from .config import CORS_ORIGINS
 from .db import engine
-from .routers import alerts, auth, exports, requisitions, users
+from .routers import alerts, auth, dashboard, exports, requisitions, users
 
 app = FastAPI(title="Procurement & Purchase Requisitions")
 
@@ -22,6 +22,7 @@ app.include_router(requisitions.router)
 app.include_router(users.router)
 app.include_router(exports.router)
 app.include_router(alerts.router)
+app.include_router(dashboard.router)
 
 
 @app.get("/health")

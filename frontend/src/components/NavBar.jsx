@@ -1,10 +1,13 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { useAlerts } from '../context/AlertsContext';
 import './NavBar.css';
 
 export function NavBar() {
   const { user, logout } = useAuth();
+  const { alertCount } = useAlerts();
+  const badgeText = alertCount > 99 ? '99+' : String(alertCount);
 
   return (
     <header className="navbar">
@@ -23,7 +26,24 @@ export function NavBar() {
           >
             Requisitions
           </NavLink>
-          {/* Future items: Dashboard, Approvals, Alerts */}
+          {user && (
+            <NavLink
+              to="/alerts"
+              className={({ isActive }) =>
+                isActive ? 'nav-link active' : 'nav-link'
+              }
+            >
+              <span>Alerts</span>
+              {alertCount > 0 && (
+                <span
+                  className="nav-alert-badge"
+                  aria-label={`${alertCount} overdue alerts`}
+                >
+                  {badgeText}
+                </span>
+              )}
+            </NavLink>
+          )}
         </nav>
 
         <div className="navbar-user-section">

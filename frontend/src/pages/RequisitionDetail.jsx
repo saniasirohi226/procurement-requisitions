@@ -3,11 +3,13 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { RequisitionTimeline } from '../components/RequisitionTimeline';
+import { useAlerts } from '../context/AlertsContext';
 import './RequisitionDetail.css';
 
 export function RequisitionDetail() {
   const { id } = useParams();
   const { user } = useAuth();
+  const { refreshAlertCount } = useAlerts();
 
   const [requisition, setRequisition] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -149,6 +151,7 @@ export function RequisitionDetail() {
       const updated = await api.post(`/requisitions/${requisition.id}/${actionLabel}`);
       setRequisition(updated);
       setTimelineRefreshKey((k) => k + 1);
+      refreshAlertCount();
       setShowRejectForm(false);
       setActionSuccess(
         isArchived ? 'Requisition restored.' : 'Requisition archived.'
@@ -170,6 +173,7 @@ export function RequisitionDetail() {
       const updated = await api.post(`/requisitions/${requisition.id}/${endpoint}`);
       setRequisition(updated);
       setTimelineRefreshKey((k) => k + 1);
+      refreshAlertCount();
       setShowRejectForm(false);
       setActionSuccess(successMsg);
     } catch (err) {
@@ -296,6 +300,7 @@ export function RequisitionDetail() {
       );
       setRequisition(updated);
       setTimelineRefreshKey((k) => k + 1);
+      refreshAlertCount();
       setReceiveQtyByLine((prev) => ({ ...prev, [line.id]: '' }));
       setReceiveSuccess(
         updated.status === 'received'
@@ -333,6 +338,7 @@ export function RequisitionDetail() {
       });
       setRequisition(updated);
       setTimelineRefreshKey((k) => k + 1);
+      refreshAlertCount();
       setNewNeededBy('');
       setExtendSuccess(`Needed-by date extended to ${updated.needed_by}.`);
     } catch (err) {

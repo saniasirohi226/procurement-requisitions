@@ -3,6 +3,8 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './auth/AuthContext';
 import { ProtectedRoute } from './auth/ProtectedRoute';
 import { NavBar } from './components/NavBar';
+import { AlertsProvider } from './context/AlertsContext';
+import { Alerts } from './pages/Alerts';
 import { Login } from './pages/Login';
 import { Home } from './pages/Home';
 import { RequisitionsList } from './pages/RequisitionsList';
@@ -23,61 +25,73 @@ export function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route
-            path="/"
-            element={
-              <ProtectedRoute>
-                <AppLayout>
-                  <Home />
-                </AppLayout>
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/requisitions"
-            element={
-              <ProtectedRoute>
-                <AppLayout>
-                  <RequisitionsList />
-                </AppLayout>
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/requisitions/new"
-            element={
-              <ProtectedRoute>
-                <AppLayout>
-                  <RequisitionNew />
-                </AppLayout>
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/requisitions/:id/edit"
-            element={
-              <ProtectedRoute>
-                <AppLayout>
-                  <RequisitionEdit />
-                </AppLayout>
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/requisitions/:id"
-            element={
-              <ProtectedRoute>
-                <AppLayout>
-                  <RequisitionDetail />
-                </AppLayout>
-              </ProtectedRoute>
-            }
-          />
-          {/* Catch-all redirect to Home */}
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        <AlertsProvider>
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route
+              path="/"
+              element={
+                <ProtectedRoute>
+                  <AppLayout>
+                    <Home />
+                  </AppLayout>
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/requisitions"
+              element={
+                <ProtectedRoute>
+                  <AppLayout>
+                    <RequisitionsList />
+                  </AppLayout>
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/alerts"
+              element={
+                <ProtectedRoute>
+                  <AppLayout>
+                    <Alerts />
+                  </AppLayout>
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/requisitions/new"
+              element={
+                <ProtectedRoute>
+                  <AppLayout>
+                    <RequisitionNew />
+                  </AppLayout>
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/requisitions/:id/edit"
+              element={
+                <ProtectedRoute>
+                  <AppLayout>
+                    <RequisitionEdit />
+                  </AppLayout>
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/requisitions/:id"
+              element={
+                <ProtectedRoute>
+                  <AppLayout>
+                    <RequisitionDetail />
+                  </AppLayout>
+                </ProtectedRoute>
+              }
+            />
+            {/* Catch-all redirect to Home */}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </AlertsProvider>
       </AuthProvider>
     </BrowserRouter>
   );

@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import './Login.css';
 
@@ -15,6 +16,15 @@ export function Login() {
 
   // Redirect to previously attempted page, or requisitions list by default
   const destination = location.state?.from?.pathname || '/requisitions';
+
+  // Silently wake up the backend on page open (helps free-tier hosts spin up before submit)
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .get('/health', { skipAuthRedirect: true, signal: controller.signal })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

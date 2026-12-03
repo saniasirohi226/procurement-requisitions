@@ -7,6 +7,8 @@ Answer each of these, in your own words.
 - Which constraints are enforced by the database, and which by application code — and why did you draw the line there?
 - What did you deliberately denormalise?
 - What would break first if this had 100x the data?
+
+
 ## (Session 1, will evolve)
 Tables: users, requisitions, line_items, requisition_approvers (many-to-many), receipts, comments, requisition_events (append-only), alert_dismissals.
 Money columns: NUMERIC(14,2). No stored total on requisitions.
@@ -121,15 +123,15 @@ Audit-history rules:
 ## alert_dismissals
 | Column | Type | Notes |
 |---|---|---|
-| id | PK | |
-| requisition_id | FK | |
-| approver_id | FK -> users | |
-| needed_by_snapshot | date | the needed_by at dismissal time |
-| created_at | timestamp | |
-| | | unique on (requisition_id, approver_id) |
+| id | PK | integer primary key |
+| requisition_id | int, FK -> requisitions | NOT NULL, ON DELETE CASCADE |
+| approver_id | int, FK -> users | NOT NULL, ON DELETE RESTRICT |
+| needed_by_snapshot | date | NOT NULL; the requisition's `needed_by` at dismissal time |
+| created_at | timestamptz | NOT NULL, server default `now()` |
+| | | UNIQUE (`requisition_id`, `approver_id`) named `uq_alert_dismissals_requisition_approver`; index `ix_alert_dismissals_approver_id` on `approver_id` |
 
-An alert is hidden only while the requisition's current needed_by equals
-the snapshot. If the date changes and passes again, it shows again.
+- **Snapshot reappearance:** An alert is hidden for that approver only while `needed_by_snapshot` equals the requisition's current `needed_by` date. If `needed_by` is extended and becomes overdue again, the alert reappears automatically.
+- **Cascade vs. restrict & code enforcement:** `requisition_id` uses `ON DELETE CASCADE` and `approver_id` uses `ON DELETE RESTRICT`. Because cross-table CHECK constraints cannot verify user roles or assignments, the rule that the user must have `role = 'approver'` and be assigned to that requisition is enforced in application code.
 
 ## Relationships
 - One-to-many: user -> requisitions, requisition -> line_items,
@@ -163,3 +165,4 @@ transaction.
   requisition with history can never be deleted. Archiving is how things are
   hidden.
 - Added `requisition_approvers` (composite PK, `ON DELETE CASCADE` from `requisitions`, `ON DELETE RESTRICT` from `users`) and append-only `receipts` (`ON DELETE RESTRICT` from `line_items` and `users`, `ck_receipts_quantity_positive`) in migration `3c1a0b615669`.
+- Added `alert_dismissals` (`uq_alert_dismissals_requisition_approver`, `ix_alert_dismissals_approver_id`, `ON DELETE CASCADE` from `requisitions`, `ON DELETE RESTRICT` from `users`) in migration `7b4e2d9c1f0a`.

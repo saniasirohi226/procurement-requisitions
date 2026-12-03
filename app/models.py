@@ -11,6 +11,7 @@ from sqlalchemy import (
     JSON,
     Numeric,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -252,3 +253,36 @@ class Receipt(Base):
     # Relationships
     line_item: Mapped["LineItem"] = relationship(back_populates="receipts")
     recorder: Mapped["User"] = relationship()
+
+
+class AlertDismissal(Base):
+    """Per-approver alert dismissal snapshot tied to a requisition's needed_by date."""
+
+    __tablename__ = "alert_dismissals"
+    __table_args__ = (
+        UniqueConstraint(
+            "requisition_id",
+            "approver_id",
+            name="uq_alert_dismissals_requisition_approver",
+        ),
+        Index("ix_alert_dismissals_approver_id", "approver_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    requisition_id: Mapped[int] = mapped_column(
+        ForeignKey("requisitions.id", ondelete="CASCADE"), nullable=False
+    )
+    approver_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    needed_by_snapshot: Mapped[date] = mapped_column(Date, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=func.now(),
+        server_default=func.now(),
+    )
+
+    # Relationships
+    requisition: Mapped["Requisition"] = relationship()
+    approver: Mapped["User"] = relationship()

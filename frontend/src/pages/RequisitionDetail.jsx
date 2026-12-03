@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { RequisitionComments } from '../components/RequisitionComments';
 import { RequisitionTimeline } from '../components/RequisitionTimeline';
 import { useAlerts } from '../context/AlertsContext';
+import notify from '../notifications/notify';
 import './RequisitionDetail.css';
 
 export function RequisitionDetail() {
@@ -15,9 +16,8 @@ export function RequisitionDetail() {
   const [requisition, setRequisition] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [actionError, setActionError] = useState('');
-  const [actionSuccess, setActionSuccess] = useState('');
   const [activeAction, setActiveAction] = useState('');
+  const [showArchiveConfirm, setShowArchiveConfirm] = useState(false);
 
   const [showRejectForm, setShowRejectForm] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
@@ -26,18 +26,12 @@ export function RequisitionDetail() {
   const [approvers, setApprovers] = useState([]);
   const [selectedApproverId, setSelectedApproverId] = useState('');
   const [assignBusy, setAssignBusy] = useState(false);
-  const [assignError, setAssignError] = useState('');
-  const [assignSuccess, setAssignSuccess] = useState('');
 
   const [receiveQtyByLine, setReceiveQtyByLine] = useState({});
   const [receivingLineId, setReceivingLineId] = useState(null);
-  const [receiveError, setReceiveError] = useState('');
-  const [receiveSuccess, setReceiveSuccess] = useState('');
 
   const [newNeededBy, setNewNeededBy] = useState('');
   const [extendBusy, setExtendBusy] = useState(false);
-  const [extendError, setExtendError] = useState('');
-  const [extendSuccess, setExtendSuccess] = useState('');
 
   const [timelineItems, setTimelineItems] = useState([]);
   const [timelineLoading, setTimelineLoading] = useState(true);
@@ -95,24 +89,28 @@ export function RequisitionDetail() {
 
   useEffect(() => {
     setLoading(true);
-    setActionError('');
-    setActionSuccess('');
+    setShowArchiveConfirm(false);
     setShowRejectForm(false);
     setRejectReason('');
     setRejectValidationError('');
     setReceiveQtyByLine({});
-    setReceiveError('');
-    setReceiveSuccess('');
     setNewNeededBy('');
-    setExtendError('');
-    setExtendSuccess('');
     setSelectedApproverId('');
-    setAssignError('');
-    setAssignSuccess('');
     setTimelineOpen(false);
     setCommentsOpen(false);
     loadRequisition();
   }, [loadRequisition]);
+
+  useEffect(() => {
+    if (!showArchiveConfirm) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && !activeAction) {
+        setShowArchiveConfirm(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showArchiveConfirm, activeAction]);
 
   useEffect(() => {
     if (user?.role !== 'approver') return;
@@ -126,7 +124,7 @@ export function RequisitionDetail() {
         }
       } catch (err) {
         if (!cancelled) {
-          setAssignError(err.message || 'Failed to load approvers list.');
+          notify.error(err.message || 'Failed to load approvers list.');
         }
       }
     }
@@ -139,18 +137,11 @@ export function RequisitionDetail() {
 
   const actionBusy = Boolean(activeAction);
 
-  const handleArchiveToggle = async () => {
+  const handleConfirmArchiveToggle = async () => {
     if (!requisition || actionBusy) return;
     const isArchived = Boolean(requisition.archived_at);
     const actionLabel = isArchived ? 'restore' : 'archive';
 
-    const confirmed = window.confirm(
-      `Are you sure you want to ${actionLabel} requisition #${requisition.id}?`
-    );
-    if (!confirmed) return;
-
-    setActionError('');
-    setActionSuccess('');
     try {
       setActiveAction('archive');
       const updated = await api.post(`/requisitions/${requisition.id}/${actionLabel}`);
@@ -158,11 +149,10 @@ export function RequisitionDetail() {
       setTimelineRefreshKey((k) => k + 1);
       refreshAlertCount();
       setShowRejectForm(false);
-      setActionSuccess(
-        isArchived ? 'Requisition restored.' : 'Requisition archived.'
-      );
+      setShowArchiveConfirm(false);
+      notify.success(isArchived ? 'Requisition restored.' : 'Requisition archived.');
     } catch (err) {
-      setActionError(err.message || `Failed to ${actionLabel} requisition.`);
+      notify.error(err.message || `Failed to ${actionLabel} requisition.`);
     } finally {
       setActiveAction('');
     }
@@ -171,8 +161,6 @@ export function RequisitionDetail() {
   const handleLifecycleAction = async (action, endpoint, successMsg) => {
     if (!requisition || actionBusy) return;
 
-    setActionError('');
-    setActionSuccess('');
     try {
       setActiveAction(action);
       const updated = await api.post(`/requisitions/${requisition.id}/${endpoint}`);
@@ -180,17 +168,15 @@ export function RequisitionDetail() {
       setTimelineRefreshKey((k) => k + 1);
       refreshAlertCount();
       setShowRejectForm(false);
-      setActionSuccess(successMsg);
+      notify.success(successMsg);
     } catch (err) {
-      setActionError(err.message || `Failed to ${action} requisition.`);
+      notify.error(err.message || `Failed to ${action} requisition.`);
     } finally {
       setActiveAction('');
     }
   };
 
   const handleOpenReject = () => {
-    setActionError('');
-    setActionSuccess('');
     setRejectValidationError('');
     setShowRejectForm(true);
   };
@@ -212,8 +198,6 @@ export function RequisitionDetail() {
     }
 
     setRejectValidationError('');
-    setActionError('');
-    setActionSuccess('');
     try {
       setActiveAction('reject');
       const updated = await api.post(`/requisitions/${requisition.id}/reject`, {
@@ -223,9 +207,9 @@ export function RequisitionDetail() {
       setTimelineRefreshKey((k) => k + 1);
       setShowRejectForm(false);
       setRejectReason('');
-      setActionSuccess('Requisition rejected and returned to Draft.');
+      notify.info('Requisition rejected and returned to Draft.');
     } catch (err) {
-      setActionError(err.message || 'Failed to reject requisition.');
+      notify.error(err.message || 'Failed to reject requisition.');
     } finally {
       setActiveAction('');
     }
@@ -235,8 +219,6 @@ export function RequisitionDetail() {
     e.preventDefault();
     if (!requisition || !selectedApproverId || assignBusy) return;
 
-    setAssignError('');
-    setAssignSuccess('');
     try {
       setAssignBusy(true);
       const updated = await api.put(
@@ -246,11 +228,11 @@ export function RequisitionDetail() {
       setTimelineRefreshKey((k) => k + 1);
       const added = approvers.find((a) => String(a.id) === String(selectedApproverId));
       setSelectedApproverId('');
-      setAssignSuccess(
+      notify.success(
         added ? `Assigned ${added.email} to this requisition.` : 'Approver assigned.'
       );
     } catch (err) {
-      setAssignError(err.message || 'Failed to assign approver.');
+      notify.error(err.message || 'Failed to assign approver.');
     } finally {
       setAssignBusy(false);
     }
@@ -259,8 +241,6 @@ export function RequisitionDetail() {
   const handleRemoveApprover = async (approver) => {
     if (!requisition || assignBusy) return;
 
-    setAssignError('');
-    setAssignSuccess('');
     try {
       setAssignBusy(true);
       const updated = await api.delete(
@@ -268,9 +248,9 @@ export function RequisitionDetail() {
       );
       setRequisition(updated);
       setTimelineRefreshKey((k) => k + 1);
-      setAssignSuccess(`Removed ${approver.email} from this requisition.`);
+      notify.success(`Removed ${approver.email} from this requisition.`);
     } catch (err) {
-      setAssignError(err.message || 'Failed to remove approver.');
+      notify.error(err.message || 'Failed to remove approver.');
     } finally {
       setAssignBusy(false);
     }
@@ -282,21 +262,19 @@ export function RequisitionDetail() {
     const raw = (receiveQtyByLine[line.id] ?? '').trim();
     const remaining = line.ordered_qty - line.received_qty;
     if (!/^\d+$/.test(raw)) {
-      setReceiveError('Receive quantity must be a positive whole number.');
+      notify.error('Receive quantity must be a positive whole number.');
       return;
     }
     const qty = Number(raw);
     if (qty < 1) {
-      setReceiveError('Receive quantity must be at least 1.');
+      notify.error('Receive quantity must be at least 1.');
       return;
     }
     if (qty > remaining) {
-      setReceiveError(`Cannot receive ${qty}; only ${remaining} remaining on this line.`);
+      notify.error(`Cannot receive ${qty}; only ${remaining} remaining on this line.`);
       return;
     }
 
-    setReceiveError('');
-    setReceiveSuccess('');
     try {
       setReceivingLineId(line.id);
       const updated = await api.post(
@@ -307,13 +285,13 @@ export function RequisitionDetail() {
       setTimelineRefreshKey((k) => k + 1);
       refreshAlertCount();
       setReceiveQtyByLine((prev) => ({ ...prev, [line.id]: '' }));
-      setReceiveSuccess(
+      notify.success(
         updated.status === 'received'
           ? `Received ${qty} of "${line.description}". All lines complete — requisition is now Received.`
           : `Received ${qty} of "${line.description}".`
       );
     } catch (err) {
-      setReceiveError(err.message || 'Failed to record receipt.');
+      notify.error(err.message || 'Failed to record receipt.');
     } finally {
       setReceivingLineId(null);
     }
@@ -324,18 +302,16 @@ export function RequisitionDetail() {
     if (!requisition || extendBusy || actionBusy) return;
 
     if (!newNeededBy) {
-      setExtendError('Please select a new needed-by date.');
+      notify.error('Please select a new needed-by date.');
       return;
     }
     if (newNeededBy <= requisition.needed_by) {
-      setExtendError(
+      notify.error(
         `New needed-by date must be later than ${requisition.needed_by}.`
       );
       return;
     }
 
-    setExtendError('');
-    setExtendSuccess('');
     try {
       setExtendBusy(true);
       const updated = await api.patch(`/requisitions/${requisition.id}/needed-by`, {
@@ -345,9 +321,9 @@ export function RequisitionDetail() {
       setTimelineRefreshKey((k) => k + 1);
       refreshAlertCount();
       setNewNeededBy('');
-      setExtendSuccess(`Needed-by date extended to ${updated.needed_by}.`);
+      notify.success(`Needed-by date extended to ${updated.needed_by}.`);
     } catch (err) {
-      setExtendError(err.message || 'Failed to extend needed-by date.');
+      notify.error(err.message || 'Failed to extend needed-by date.');
     } finally {
       setExtendBusy(false);
     }
@@ -380,7 +356,9 @@ export function RequisitionDetail() {
           ← Back to requisitions
         </Link>
         <div className="alert alert-error" role="alert">
-          <span className="alert-icon">⚠️</span>
+          <span className="material-symbols-outlined alert-icon" aria-hidden="true">
+            error
+          </span>
           <span className="alert-message">{loadError}</span>
         </div>
       </main>
@@ -424,7 +402,7 @@ export function RequisitionDetail() {
               </span>
             )}
           </div>
-          <p className="page-subtitle">Requisition #{requisition.id}</p>
+          <p className="page-subtitle font-mono">Requisition #{requisition.id}</p>
         </div>
 
         <div className="detail-actions">
@@ -499,7 +477,7 @@ export function RequisitionDetail() {
               type="button"
               className="btn btn-secondary"
               disabled={actionBusy}
-              onClick={handleArchiveToggle}
+              onClick={() => setShowArchiveConfirm(true)}
             >
               {activeAction === 'archive'
                 ? isArchived
@@ -518,20 +496,6 @@ export function RequisitionDetail() {
           <strong>Archived:</strong> This requisition was archived on{' '}
           {new Date(requisition.archived_at).toLocaleString()}. It is hidden from
           default list views.
-        </div>
-      )}
-
-      {actionSuccess && (
-        <div className="alert alert-success" role="status">
-          <span className="alert-icon">✓</span>
-          <span className="alert-message">{actionSuccess}</span>
-        </div>
-      )}
-
-      {actionError && (
-        <div className="alert alert-error" role="alert">
-          <span className="alert-icon">⚠️</span>
-          <span className="alert-message">{actionError}</span>
         </div>
       )}
 
@@ -606,17 +570,17 @@ export function RequisitionDetail() {
 
           <div className="detail-field">
             <span className="detail-label">Needed by</span>
-            <span className="detail-value">{requisition.needed_by}</span>
+            <span className="detail-value font-mono">{requisition.needed_by}</span>
           </div>
 
           <div className="detail-field">
             <span className="detail-label">Owner</span>
-            <span className="detail-value">User #{requisition.owner_id}</span>
+            <span className="detail-value font-mono">User #{requisition.owner_id}</span>
           </div>
 
           <div className="detail-field">
             <span className="detail-label">Version</span>
-            <span className="detail-value">v{requisition.version}</span>
+            <span className="detail-value font-mono">v{requisition.version}</span>
           </div>
 
           <div className="detail-field">
@@ -650,18 +614,6 @@ export function RequisitionDetail() {
                 Extend needed-by date (current: {requisition.needed_by})
               </label>
             </div>
-            {extendError && (
-              <div className="alert alert-error" role="alert">
-                <span className="alert-icon">⚠️</span>
-                <span className="alert-message">{extendError}</span>
-              </div>
-            )}
-            {extendSuccess && (
-              <div className="alert alert-success" role="status">
-                <span className="alert-icon">✓</span>
-                <span className="alert-message">{extendSuccess}</span>
-              </div>
-            )}
             <div className="assign-controls">
               <input
                 id="extend-needed-by-input"
@@ -671,7 +623,6 @@ export function RequisitionDetail() {
                 disabled={extendBusy || actionBusy}
                 onChange={(e) => {
                   setNewNeededBy(e.target.value);
-                  if (extendError) setExtendError('');
                 }}
               />
               <button
@@ -695,20 +646,6 @@ export function RequisitionDetail() {
               : `${assignedApprovers.length} assigned`}
           </span>
         </div>
-
-        {assignError && (
-          <div className="alert alert-error" role="alert">
-            <span className="alert-icon">⚠️</span>
-            <span className="alert-message">{assignError}</span>
-          </div>
-        )}
-
-        {assignSuccess && (
-          <div className="alert alert-success" role="status">
-            <span className="alert-icon">✓</span>
-            <span className="alert-message">{assignSuccess}</span>
-          </div>
-        )}
 
         {assignedApprovers.length === 0 ? (
           <p className="lines-empty">
@@ -774,23 +711,9 @@ export function RequisitionDetail() {
         <div className="lines-header">
           <h2>Line Items</h2>
           <span className="lines-total-note">
-            Server total: <strong>${requisition.total}</strong>
+            Server total: <strong className="money-cell">${requisition.total}</strong>
           </span>
         </div>
-
-        {receiveError && (
-          <div className="alert alert-error" role="alert">
-            <span className="alert-icon">⚠️</span>
-            <span className="alert-message">{receiveError}</span>
-          </div>
-        )}
-
-        {receiveSuccess && (
-          <div className="alert alert-success" role="status">
-            <span className="alert-icon">✓</span>
-            <span className="alert-message">{receiveSuccess}</span>
-          </div>
-        )}
 
         {requisition.line_items.length === 0 ? (
           <p className="lines-empty">No line items on this requisition.</p>
@@ -840,7 +763,6 @@ export function RequisitionDetail() {
                                     ...prev,
                                     [line.id]: val,
                                   }));
-                                  if (receiveError) setReceiveError('');
                                 }}
                               />
                               <button
@@ -884,6 +806,57 @@ export function RequisitionDetail() {
         onToggle={() => setCommentsOpen((open) => !open)}
         onPostComment={handlePostComment}
       />
+
+      {showArchiveConfirm && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !actionBusy) {
+              setShowArchiveConfirm(false);
+            }
+          }}
+        >
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="archive-modal-title"
+          >
+            <h2 id="archive-modal-title" className="modal-title">
+              {isArchived ? 'Restore requisition?' : 'Archive requisition?'}
+            </h2>
+            <p className="modal-body">
+              {isArchived
+                ? `Restore requisition #${requisition.id} back to active lists?`
+                : `Archive requisition #${requisition.id}? It will be hidden from default list views.`}
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={actionBusy}
+                onClick={() => setShowArchiveConfirm(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={actionBusy}
+                onClick={handleConfirmArchiveToggle}
+              >
+                {activeAction === 'archive'
+                  ? isArchived
+                    ? 'Restoring...'
+                    : 'Archiving...'
+                  : isArchived
+                    ? 'Restore'
+                    : 'Archive'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

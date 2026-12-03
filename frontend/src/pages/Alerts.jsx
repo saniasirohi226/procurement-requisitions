@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAlerts } from '../context/AlertsContext';
+import notify from '../notifications/notify';
 import './RequisitionsList.css';
 
 export function Alerts() {
@@ -9,7 +10,6 @@ export function Alerts() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [dismissError, setDismissError] = useState('');
   const [dismissingIds, setDismissingIds] = useState([]);
   const dismissingRef = useRef(new Set());
 
@@ -48,15 +48,15 @@ export function Alerts() {
 
     dismissingRef.current.add(requisitionId);
     setDismissingIds((prev) => [...prev, requisitionId]);
-    setDismissError('');
     try {
       await api.post(`/alerts/${requisitionId}/dismiss`);
       setItems((prev) =>
         prev.filter((item) => item.requisition_id !== requisitionId)
       );
       refreshAlertCount();
+      notify.success('Alert dismissed.');
     } catch (err) {
-      setDismissError(err.message || 'Failed to dismiss alert.');
+      notify.error(err.message || 'Failed to dismiss alert.');
     } finally {
       dismissingRef.current.delete(requisitionId);
       setDismissingIds((prev) => prev.filter((id) => id !== requisitionId));
@@ -80,10 +80,12 @@ export function Alerts() {
         )}
       </div>
 
-      {(loadError || dismissError) && (
+      {loadError && (
         <div className="alert alert-error" role="alert">
-          <span className="alert-icon">⚠️</span>
-          <span className="alert-message">{loadError || dismissError}</span>
+          <span className="material-symbols-outlined alert-icon" aria-hidden="true">
+            error
+          </span>
+          <span className="alert-message">{loadError}</span>
         </div>
       )}
 
@@ -132,8 +134,8 @@ export function Alerts() {
                     <td>{item.vendor_name}</td>
                     <td>{item.department}</td>
                     <td>{item.owner_email}</td>
-                    <td>{item.needed_by}</td>
-                    <td className="num-col">{item.days_overdue}</td>
+                    <td className="font-mono">{item.needed_by}</td>
+                    <td className="num-col font-mono">{item.days_overdue}</td>
                     <td className="num-col money-cell">${item.total}</td>
                     <td>
                       {item.dismissible && (

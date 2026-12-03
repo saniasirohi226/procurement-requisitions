@@ -1,0 +1,67 @@
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--outline-variant);
+  background-color: var(--surface-low);
+  transition: background-color var(--duration-theme) ease,
+    border-color var(--duration-theme) ease;
+}
+
+.dark .theme-toggle {
+  background-color: var(--surface-container);
+}
+
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--on-surface-variant);
+  font-family: var(--font-body);
+  font-size: var(--text-label-md-size);
+  line-height: var(--text-label-md-lh);
+  letter-spacing: var(--text-label-md-ls);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--duration-state) var(--ease-state),
+    color var(--duration-state) var(--ease-state),
+    box-shadow var(--duration-state) var(--ease-state);
+}
+
+.theme-toggle-btn:hover:not(.is-active) {
+  color: var(--on-surface);
+}
+
+.theme-toggle-btn.is-active {
+  background-color: var(--primary);
+  color: var(--on-primary);
+  box-shadow: var(--shadow-xs);
+}
+
+.theme-toggle-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.theme-toggle-icon {
+  font-size: 16px;
+}
+
+@media (max-width: 639px) {
+  .theme-toggle-btn {
+    min-height: 40px;
+    padding: 4px 10px;
+  }
+
+  .theme-toggle-label-responsive {
+    display: none;
+  }
+}

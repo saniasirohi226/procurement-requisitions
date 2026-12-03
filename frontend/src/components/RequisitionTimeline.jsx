@@ -1,5 +1,4 @@
 import React from 'react';
-import { CommentForm } from './CommentForm';
 
 function capitalizeWord(value) {
   if (!value || typeof value !== 'string') return '';
@@ -26,7 +25,10 @@ function formatUpdatedEvent(changes) {
 
   const parts = Object.entries(changes)
     .filter(([, diff]) => diff && typeof diff === 'object' && ('old' in diff || 'new' in diff))
-    .map(([field, diff]) => `${field.replace(/_/g, ' ')}: ${formatAuditValue(diff.old)} to ${formatAuditValue(diff.new)}`);
+    .map(
+      ([field, diff]) =>
+        `${field.replace(/_/g, ' ')}: ${formatAuditValue(diff.old)} to ${formatAuditValue(diff.new)}`
+    );
 
   return parts.length > 0 ? `Updated ${parts.join('; ')}` : 'Requisition updated';
 }
@@ -98,86 +100,131 @@ function formatEventSummary(entry, lineDescById) {
   }
 }
 
+function ChevronIcon({ expanded }) {
+  return (
+    <svg
+      className="accordion-chevron"
+      width="18"
+      height="18"
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+    >
+      {expanded ? (
+        <path
+          d="M5 12.5L10 7.5L15 12.5"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : (
+        <path
+          d="M5 7.5L10 12.5L15 7.5"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+    </svg>
+  );
+}
+
 export function RequisitionTimeline({
   items,
   lineItems,
   loading,
   error,
   notVisible,
-  isArchived,
-  onPostComment,
+  isOpen,
+  onToggle,
 }) {
   const lineDescById = new Map(
     (lineItems || []).map((line) => [line.id, line.description])
   );
+  const panelId = 'requisition-audit-timeline-panel';
 
   return (
-    <section className="detail-card" aria-label="Activity timeline">
-      <div className="lines-header">
-        <h2>Timeline &amp; Comments</h2>
-        {!loading && !error && !notVisible && (
-          <span className="lines-total-note">
-            {items.length} {items.length === 1 ? 'entry' : 'entries'}
+    <section className="detail-card" aria-label="Audit timeline">
+      <h2 className="accordion-heading">
+        <button
+          type="button"
+          className="accordion-trigger"
+          aria-expanded={isOpen}
+          aria-controls={panelId}
+          onClick={onToggle}
+        >
+          <span className="accordion-title">Audit Timeline</span>
+          <span className="accordion-meta">
+            {!loading && !error && !notVisible && (
+              <span className="lines-total-note">
+                {items.length} {items.length === 1 ? 'entry' : 'entries'}
+              </span>
+            )}
+            <ChevronIcon expanded={isOpen} />
           </span>
+        </button>
+      </h2>
+
+      <div id={panelId} hidden={!isOpen} className="accordion-panel">
+        {isOpen && (
+          <>
+            {loading ? (
+              <div className="timeline-loading">
+                <div className="spinner"></div>
+                <p>Loading timeline...</p>
+              </div>
+            ) : notVisible ? (
+              <p className="timeline-muted-note">
+                Timeline is no longer visible because this requisition returned to Draft status.
+              </p>
+            ) : error ? (
+              <div className="alert alert-error" role="alert">
+                <span className="alert-icon">⚠️</span>
+                <span className="alert-message">{error}</span>
+              </div>
+            ) : items.length === 0 ? (
+              <p className="lines-empty">No timeline activity yet.</p>
+            ) : (
+              <ol className="timeline-list">
+                {items.map((entry) => {
+                  const summary = formatEventSummary(entry, lineDescById);
+                  const isComment = entry.event_type === 'comment';
+                  const commentText = entry.changes?.body ?? '';
+
+                  return (
+                    <li key={entry.id} className="timeline-item">
+                      <div className="timeline-item-header">
+                        <div className="timeline-actor">
+                          <span className="timeline-author">
+                            {entry.actor_email}
+                          </span>
+                          <span className={`role-tag role-${entry.actor_role}`}>
+                            {entry.actor_role}
+                          </span>
+                        </div>
+                        <time
+                          className="timeline-time"
+                          dateTime={entry.created_at}
+                        >
+                          {new Date(entry.created_at).toLocaleString()}
+                        </time>
+                      </div>
+
+                      {isComment ? (
+                        <p className="timeline-comment-body">{commentText}</p>
+                      ) : (
+                        <p className="timeline-event-text">{summary}</p>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </>
         )}
       </div>
-
-      {loading ? (
-        <div className="timeline-loading">
-          <div className="spinner"></div>
-          <p>Loading timeline...</p>
-        </div>
-      ) : notVisible ? (
-        <p className="timeline-muted-note">
-          Timeline is no longer visible because this requisition returned to Draft status.
-        </p>
-      ) : error ? (
-        <div className="alert alert-error" role="alert">
-          <span className="alert-icon">⚠️</span>
-          <span className="alert-message">{error}</span>
-        </div>
-      ) : items.length === 0 ? (
-        <p className="lines-empty">No timeline activity yet.</p>
-      ) : (
-        <ol className="timeline-list">
-          {items.map((entry) => {
-            const summary = formatEventSummary(entry, lineDescById);
-            const isComment = entry.event_type === 'comment';
-            const commentText = entry.changes?.body ?? '';
-
-            return (
-              <li key={entry.id} className="timeline-item">
-                <div className="timeline-item-header">
-                  <div className="timeline-actor">
-                    <span className="timeline-author">{entry.actor_email}</span>
-                    <span className={`role-tag role-${entry.actor_role}`}>
-                      {entry.actor_role}
-                    </span>
-                  </div>
-                  <time
-                    className="timeline-time"
-                    dateTime={entry.created_at}
-                  >
-                    {new Date(entry.created_at).toLocaleString()}
-                  </time>
-                </div>
-
-                {isComment ? (
-                  <p className="timeline-comment-body">{commentText}</p>
-                ) : (
-                  <p className="timeline-event-text">{summary}</p>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      )}
-
-      <CommentForm
-        isArchived={isArchived}
-        timelineUnavailable={notVisible}
-        onPostComment={onPostComment}
-      />
     </section>
   );
 }

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { RequisitionComments } from '../components/RequisitionComments';
 import { RequisitionTimeline } from '../components/RequisitionTimeline';
 import { useAlerts } from '../context/AlertsContext';
 import './RequisitionDetail.css';
@@ -43,6 +44,8 @@ export function RequisitionDetail() {
   const [timelineError, setTimelineError] = useState('');
   const [timelineNotVisible, setTimelineNotVisible] = useState(false);
   const [timelineRefreshKey, setTimelineRefreshKey] = useState(0);
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
 
   const loadRequisition = useCallback(async () => {
     setLoadError('');
@@ -106,6 +109,8 @@ export function RequisitionDetail() {
     setSelectedApproverId('');
     setAssignError('');
     setAssignSuccess('');
+    setTimelineOpen(false);
+    setCommentsOpen(false);
     loadRequisition();
   }, [loadRequisition]);
 
@@ -865,7 +870,18 @@ export function RequisitionDetail() {
         loading={timelineLoading}
         error={timelineError}
         notVisible={timelineNotVisible}
+        isOpen={timelineOpen}
+        onToggle={() => setTimelineOpen((open) => !open)}
+      />
+
+      <RequisitionComments
+        items={timelineItems}
+        loading={timelineLoading}
+        error={timelineError}
+        notVisible={timelineNotVisible}
         isArchived={isArchived}
+        isOpen={commentsOpen}
+        onToggle={() => setCommentsOpen((open) => !open)}
         onPostComment={handlePostComment}
       />
     </main>

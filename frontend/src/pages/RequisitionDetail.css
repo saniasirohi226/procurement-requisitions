@@ -367,3 +367,63 @@
   color: var(--color-error);
   font-weight: 600;
 }
+
+.accordion-heading {
+  margin: 0;
+}
+
+.accordion-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.accordion-trigger:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
+}
+
+.accordion-title {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.accordion-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.accordion-chevron {
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.accordion-panel {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.accordion-panel[hidden] {
+  display: none;
+}
+
+.accordion-panel > .timeline-muted-note:first-child,
+.accordion-panel > .comment-form:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
